@@ -1,0 +1,164 @@
+"""Nền tảng và dạng nội dung. Giá nằm trong cơ sở dữ liệu, admin sửa trong bot."""
+
+import re
+import unicodedata
+
+# mã nền tảng: (tên, [(mã dạng, tiếng Việt, tiếng Anh)])
+PLATFORMS = {
+    "facebook": (
+        "Facebook",
+        [
+            ("me", "Facebook cá nhân", "Personal profile"),
+            ("page", "Fanpage", "Page"),
+            ("group", "Group", "Group"),
+            ("post", "Bài viết", "Post"),
+        ],
+    ),
+    "tiktok": ("TikTok", [("ch", "Kênh", "Account"), ("vid", "Video", "Video"), ("shop", "TikTok Shop", "TikTok Shop")]),
+    "instagram": ("Instagram", [("me", "Tài khoản", "Account"), ("media", "Ảnh hoặc video", "Photo or video")]),
+    "youtube": ("YouTube", [("ch", "Kênh", "Channel"), ("vid", "Video", "Video"), ("cm", "Bình luận", "Comment")]),
+    "threads": ("Threads", [("me", "Tài khoản", "Account"), ("post", "Bài viết", "Post")]),
+    "twitter": ("X (Twitter)", [("me", "Tài khoản", "Account"), ("post", "Bài đăng", "Post")]),
+    "reddit": ("Reddit", [("me", "Tài khoản", "Account"), ("post", "Bài đăng", "Post"), ("cm", "Bình luận", "Comment")]),
+    "blogger": ("Blogger", [("all", "Cả blog", "Whole blog"), ("post", "Bài viết", "Post"), ("cm", "Bình luận", "Comment")]),
+    "wordpress": ("WordPress.com", [("all", "Cả blog", "Whole blog"), ("post", "Bài viết", "Post"), ("cm", "Bình luận", "Comment")]),
+    "substack": (
+        "Substack",
+        [("all", "Cả trang", "Whole publication"), ("post", "Bài viết", "Post"), ("cm", "Note hoặc bình luận", "Note or comment")],
+    ),
+    "discord": ("Discord", [("srv", "Máy chủ", "Server"), ("me", "Tài khoản", "Account"), ("msg", "Tin nhắn", "Message")]),
+    "telegram": (
+        "Telegram",
+        [("ch", "Kênh", "Channel"), ("grp", "Nhóm", "Group"), ("me", "Tài khoản", "Account"), ("post", "Bài đăng", "Post")],
+    ),
+    "shopee": ("Shopee", [("shop", "Gian hàng", "Shop"), ("item", "Sản phẩm", "Product")]),
+    "maps": ("Google Maps", [("place", "Địa điểm", "Place"), ("rev", "Đánh giá", "Review"), ("pic", "Ảnh", "Photo")]),
+    "serp": ("Google Search", [("res", "Kết quả tìm kiếm", "Search result")]),
+    "website": ("Website khác", [("all", "Cả website", "Whole website"), ("page", "Trang hoặc bài viết", "Page or article")]),
+}
+ICONS = {
+    "facebook": "📘",
+    "tiktok": "🎵",
+    "instagram": "📸",
+    "youtube": "▶️",
+    "threads": "🧵",
+    "twitter": "✖️",
+    "reddit": "👽",
+    "blogger": "📝",
+    "wordpress": "🖋",
+    "substack": "📰",
+    "discord": "🎮",
+    "telegram": "✈️",
+    "shopee": "🛍",
+    "maps": "📍",
+    "serp": "🔎",
+    "website": "🌐",
+}
+MAX_PRICE = 1_000_000_000
+
+
+def platform_name(platform, lang="vi"):
+    return "Other website" if platform == "website" and lang != "vi" else PLATFORMS[platform][0]
+
+
+def platform_label(platform, lang="vi"):
+    return f"{ICONS[platform]} {platform_name(platform, lang)}"
+
+
+def type_name(platform, key, lang="vi"):
+    return next(t[1 if lang == "vi" else 2] for t in PLATFORMS[platform][1] if t[0] == key)
+
+
+def type_keys(platform):
+    return [t[0] for t in PLATFORMS[platform][1]]
+
+
+def money(amount):
+    return f"{int(amount):,}".replace(",", ".") + "đ"
+
+
+def plain(text):
+    text = unicodedata.normalize("NFD", str(text).lower().replace("đ", "d"))
+    return re.sub(r"[^a-z0-9]+", " ", "".join(c for c in text if not unicodedata.combining(c))).strip()
+
+
+def parse_money(text):
+    """'500k', '1tr5', '1,5 triệu', '1.500.000đ' -> số đồng; None nếu không hiểu."""
+    s = re.sub(r"\s+|(vnd|vnđ|đồng|đ)$", "", str(text).strip().lower())
+    s = re.sub(r"(vnd|vnđ|đồng|đ)$", "", s)
+    if m := re.fullmatch(r"(\d+)(?:tr|triệu|trieu|m)(\d{1,3})", s):  # 1tr5 = 1.500.000; 1tr250 = 1.250.000
+        value = int(m[1]) * 1_000_000 + int(m[2].ljust(3, "0")) * 1000
+    elif m := re.fullmatch(r"(\d+)(?:[.,](\d{1,2}))?(?:tr|triệu|trieu|m)", s):
+        value = int(m[1]) * 1_000_000 + int((m[2] or "0").ljust(2, "0")) * 10_000
+    elif m := re.fullmatch(r"(\d+)(?:k|nghìn|ngàn|nghin|ngan)", s):  # '1.500k' dễ hiểu sai nên không nhận
+        value = int(m[1]) * 1000
+    elif re.fullmatch(r"\d{1,3}([.,]\d{3})+|\d{4,}", s):
+        value = int(re.sub(r"\D", "", s))
+    else:
+        return None
+    return value if 10_000 <= value <= MAX_PRICE else None
+
+
+OFF_WORDS = {"bo", "tat", "khong", "khong nhan", "khong lam", "off"}
+
+
+def parse_price(text):
+    """'5tr, 2-14 ngày' -> (5000000, '2-14 ngày'); 'bỏ' -> (None, ''); không hiểu -> ValueError."""
+    text = str(text).strip()
+    if plain(text) in OFF_WORDS:
+        return None, ""
+    # Dấu phẩy có khoảng trắng phía sau mới tách thời gian; '1,5tr' vẫn là một số.
+    parts = re.split(r"\s*[,;|]\s+|\s*[;|]\s*", text, maxsplit=1)
+    amount = parse_money(parts[0])
+    if amount is None:
+        raise ValueError(text)
+    return amount, (parts[1].strip()[:60] if len(parts) > 1 else "")
+
+
+_PLATFORM_WORDS = {plain(name): p for p, (name, _) in PLATFORMS.items()} | {
+    "x": "twitter",
+    "twitter": "twitter",
+    "wordpress": "wordpress",
+    "website": "website",
+    "google map": "maps",
+    "google": "serp",
+    "serp": "serp",
+}
+_TYPE_WORDS = {
+    ("facebook", "ca nhan"): "me",
+    ("facebook", "tai khoan ca nhan"): "me",
+    ("facebook", "page"): "page",
+    ("facebook", "nhom"): "group",
+    ("substack", "binh luan"): "cm",
+    ("tiktok", "shop"): "shop",
+    ("instagram", "anh"): "media",
+    ("instagram", "video"): "media",
+}
+
+
+def parse_table(text):
+    """Bảng giá dán cả khối (dòng tên nền tảng, rồi '- Dạng: giá'). Trả về (giá đọc được, dòng không hiểu)."""
+    found, wrong, platform = {}, [], None
+    for raw in str(text).splitlines():
+        line = raw.strip().strip("•*").strip()
+        if not line:
+            continue
+        name, colon, value = line.lstrip("-–+ ").partition(":")
+        if plain(name) in _PLATFORM_WORDS and not value.strip():
+            platform = _PLATFORM_WORDS[plain(name)]
+            continue
+        if not colon or platform is None:
+            wrong.append(line)
+            continue
+        key = _TYPE_WORDS.get((platform, plain(name))) or next(
+            (t[0] for t in PLATFORMS[platform][1] if plain(name) in (plain(t[1]), plain(t[2]))), None
+        )
+        if not value.strip() and key:
+            continue  # dòng để trống: giữ nguyên giá cũ
+        try:
+            if key is None:
+                raise ValueError(line)
+            found[platform, key] = parse_price(value)
+        except ValueError:
+            wrong.append(f"{PLATFORMS[platform][0]}: {line}")
+    return found, wrong

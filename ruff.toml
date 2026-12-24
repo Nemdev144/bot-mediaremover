@@ -1,0 +1,7 @@
+line-length = 140
+target-version = "py312"
+extend-exclude = ["data"]
+
+[lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E501"]
