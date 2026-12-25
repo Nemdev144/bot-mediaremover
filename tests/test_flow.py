@@ -167,7 +167,8 @@ def test_group_link_costs_group_price_and_reaches_admin(tmp_path):
         assert "1.000.000đ" in await w.tap(KH, "p:facebook")
         assert "Gửi link" in await w.tap(KH, "t:facebook:me")
         out = await w.say(KH, GROUP)
-        assert "không phải Facebook · Facebook cá nhân" in out and "5.000.000đ" in out and pay_code(1001) in out
+        assert "không phải Facebook · Facebook cá nhân" in out and "5.000.000đ" in out
+        assert pay_code(1001) not in out and pay_code(1001) in await w.tap(KH, "m:1001:")
         assert "r:1001" not in out  # link rõ dạng thì không cho đổi
         assert "ALERT" in await w.tap(KH, "k:1001:me")
         assert "ALERT" in await w.tap(KH2, "o:1001")  # đơn của người khác
@@ -216,7 +217,7 @@ def test_unsure_link_wrong_type_extra_money_then_refund(tmp_path):
 def test_bad_links_and_short_links(tmp_path):
     async def story(w):
         assert "chưa thấy link" in await w.say(KH, "xin chào")
-        assert "Mỗi đơn chỉ một link" in await w.say(KH, GROUP + " " + GROUP + "9")
+        assert "Bot thấy 2 link" in await w.say(KH, GROUP + " " + GROUP + "9")
         assert "trang chung" in await w.say(KH, "https://facebook.com/")
         assert "chưa nhận loại" in await w.say(KH, "https://www.instagram.com/abc/")  # chưa có giá
         assert "chưa nhận loại" in await w.say(KH, "https://www.linkedin.com/in/a")
@@ -224,7 +225,7 @@ def test_bad_links_and_short_links(tmp_path):
         assert w.store.order(1001).link.startswith("https://www.tiktok.com/@a/video")
         await w.say(KH, "https://vt.tiktok.com/evil/")  # không được đi tới địa chỉ nội bộ
         assert "không có" not in await w.say(KH, "/ngonngu")
-        assert "Paste the link" in await w.tap(KH, "l:en")
+        assert "Paste a new link" in await w.tap(KH, "l:en")
         assert "Awaiting payment" in await w.say(KH, "/orders")
 
     run(tmp_path, story)
@@ -251,7 +252,7 @@ def test_admin_prices(tmp_path):
         await w.tap(ADMIN, "A:pt:youtube:vid")
         assert "Chưa hiểu" in await w.say(ADMIN, "1.500k")
         assert "Đã lưu" in await w.say(ADMIN, "1tr5, 1-3 ngày")
-        assert w.store.prices()["youtube", "vid"] == (1_500_000, "1-3 ngày")
+        assert w.store.prices()["youtube", "vid"] == (1_500_000, "1-3 ngày", 0)
         assert "YouTube" in await w.say(KH, "/start")
         await w.tap(ADMIN, "A:pt:youtube:vid")
         await w.say(ADMIN, "bỏ")
@@ -265,7 +266,8 @@ def test_admin_prices(tmp_path):
 
 def test_usdt_and_not_seen(tmp_path):
     async def story(w):
-        assert "m:1001:usdt" in await w.say(KH, GROUP)
+        await w.say(KH, GROUP)
+        assert "m:1001:usdt" in await w.tap(KH, "m:1001:")
         assert "192.311" in await w.tap(KH, "m:1001:usdt")
         await w.tap(KH, "c:1001:usdt:5000000")
         assert "192.311 USDT" in w.seen(ADMIN)
@@ -289,7 +291,8 @@ def test_hub_money(tmp_path):
             return e.code, ""
 
     async def story(w):
-        assert "c:1001" not in await w.say(KH, GROUP)
+        await w.say(KH, GROUP)
+        assert "c:1001" not in await w.tap(KH, "m:1001:")
         await w.bot.start(w.app)
         try:
             code = pay_code(1001).lower()[5:] + "ct123"
@@ -340,7 +343,8 @@ def test_test_mode(tmp_path):
     async def story(w):
         assert "đang chạy thử" in await w.say(KH, GROUP)
         assert "đang chạy thử" in await w.tap(KH, "T:1001:5000000")
-        out = await w.say(ADMIN, GROUP)
+        await w.say(ADMIN, GROUP)
+        out = await w.tap(ADMIN, "m:1001:")
         assert "KHÔNG CHUYỂN TIỀN" in out and "T:1001:5000000" in out
         assert "ĐƠN MỚI" in await w.tap(ADMIN, "T:1001:5000000")
 
@@ -349,7 +353,8 @@ def test_test_mode(tmp_path):
 
 def test_fake_payment_button_is_dead_outside_test_mode(tmp_path):
     async def story(w):
-        assert "T:1001" not in await w.say(KH, GROUP)
+        await w.say(KH, GROUP)
+        assert "T:1001" not in await w.tap(KH, "m:1001:")
         assert "ALERT" in await w.tap(KH, "T:1001:5000000")
         assert w.store.order(1001).state == "wait"
 
@@ -372,7 +377,7 @@ def test_customer_commands(tmp_path):
         await w.say(KH2, "/cancel")
         await w.say(KH2, "abc")
         assert w.seen(ADMIN) == ""
-        assert "/feedback" in await w.say(KH, "/support")
+        assert '"f"' in await w.say(KH, "/support")
 
     run(tmp_path, story)
 
@@ -493,7 +498,7 @@ def test_every_state_reads_well(tmp_path):
         ids = await one_of_each(w)
         want = {
             "cancel": "Đã huỷ",
-            "part": "Còn thiếu: <b>4.000.000đ",
+            "part": "· 4.000.000đ</b>",
             "claimed": "Đang kiểm tra tiền",
             "new": "✅ Thanh toán  ›  ▫️ Xử lý",
             "doing": "🔧 Xử lý",

@@ -102,17 +102,40 @@ def parse_money(text):
 OFF_WORDS = {"bo", "tat", "khong", "khong nhan", "khong lam", "off"}
 
 
+FOREVER = 36500  # số ngày dùng cho bảo hành vĩnh viễn
+
+
+def parse_warranty(text):
+    """'BH 30 ngày' -> 30, 'bảo hành vĩnh viễn' -> FOREVER; None nếu đây không phải phần bảo hành."""
+    m = re.fullmatch(r"(?:bh|bao hanh) ?(.*)", plain(text))
+    if not m:
+        return None
+    if m[1] == "vinh vien":
+        return FOREVER
+    days = re.fullmatch(r"(\d{1,4})(?: ?ngay)?", m[1])
+    if not days or not 1 <= int(days[1]) <= 3650:
+        raise ValueError(text)
+    return int(days[1])
+
+
 def parse_price(text):
-    """'5tr, 2-14 ngày' -> (5000000, '2-14 ngày'); 'bỏ' -> (None, ''); không hiểu -> ValueError."""
+    """'5tr, 2-14 ngày, BH 30 ngày' -> (5000000, '2-14 ngày', 30); 'bỏ' -> (None, '', 0); không hiểu -> ValueError."""
     text = str(text).strip()
     if plain(text) in OFF_WORDS:
-        return None, ""
-    # Dấu phẩy có khoảng trắng phía sau mới tách thời gian; '1,5tr' vẫn là một số.
-    parts = re.split(r"\s*[,;|]\s+|\s*[;|]\s*", text, maxsplit=1)
-    amount = parse_money(parts[0])
+        return None, "", 0
+    # Dấu phẩy có khoảng trắng phía sau mới tách phần; '1,5tr' vẫn là một số.
+    first, *rest = re.split(r"\s*[,;|]\s+|\s*[;|]\s*", text)
+    amount = parse_money(first)
     if amount is None:
         raise ValueError(text)
-    return amount, (parts[1].strip()[:60] if len(parts) > 1 else "")
+    days, words = 0, []
+    for part in filter(None, map(str.strip, rest)):
+        found = parse_warranty(part)
+        if found is None:
+            words.append(part)
+        else:
+            days = found
+    return amount, ", ".join(words)[:60], days
 
 
 _PLATFORM_WORDS = {plain(name): p for p, (name, _) in PLATFORMS.items()} | {

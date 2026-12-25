@@ -17,6 +17,7 @@ from .texts import ICON, state, t
 USER_MENU = [
     ("start", "Gửi link cần gỡ"),
     ("don", "Đơn của tôi"),
+    ("chinhsach", "Hoàn tiền, bảo hành, dữ liệu"),
     ("search", "Tìm đơn"),
     ("profile", "Thông tin tài khoản"),
     ("help", "Hướng dẫn"),
@@ -27,6 +28,7 @@ USER_MENU = [
 USER_MENU_EN = [
     ("start", "Send a link to remove"),
     ("orders", "My orders"),
+    ("policy", "Refunds, warranty, data"),
     ("search", "Find an order"),
     ("profile", "My account"),
     ("help", "How it works"),
@@ -74,6 +76,7 @@ class Commands:
             ("search", self.cmd_search),
             (["support", "lienhe"], self.cmd_support),
             ("feedback", self.cmd_feedback),
+            (["chinhsach", "policy"], self.cmd_policy),
             (["cancel", "huy"], self.cmd_cancel),
         ):
             app.add_handler(CommandHandler(names, action, private))
@@ -123,10 +126,17 @@ class Commands:
 
     async def cmd_support(self, update, ctx):
         lang = self.lang(update)
-        buttons = [[self.contact(lang)]] if self.cfg.support else []
+        buttons = [[InlineKeyboardButton(t(lang, "human_btn"), callback_data="f")]]
+        if self.cfg.support:
+            buttons.append([self.contact(lang)])
         if self.cfg.website:
             buttons.append([InlineKeyboardButton(t(lang, "site_btn"), url=self.cfg.website)])
         await self.show(update, t(lang, "support_text"), buttons + self.home_row(lang))
+
+    async def cmd_policy(self, update, ctx, oid=""):
+        lang = self.lang(update)
+        last = [[InlineKeyboardButton(t(lang, "back"), callback_data="o:" + oid)]] if oid.isdigit() else self.home_row(lang)
+        await self.show(update, t(lang, "policy"), [[InlineKeyboardButton(t(lang, "wipe_btn"), callback_data="w")], *last])
 
     async def cmd_feedback(self, update, ctx):
         text = argument(update)
@@ -138,12 +148,13 @@ class Commands:
     async def send_feedback(self, update, ctx, text):
         lang, now = self.lang(update), time.time()
         ctx.user_data.pop("typing", None)
-        if now - ctx.user_data.get("feedback_at", 0) < 30:
-            return await self.show(update, t(lang, "feedback_wait"))
-        ctx.user_data["feedback_at"] = now
+        sent = [at for at in ctx.user_data.get("feedback_at", []) if now - at < 3600]
+        if len(sent) >= 15:
+            return await self.show(update, t(lang, "feedback_wait"), self.home_row(lang))
+        ctx.user_data["feedback_at"] = [*sent, now]
         self.store.feedback(update.effective_user.id, text[:1500])
         self.wake.set()
-        await self.show(update, t(lang, "feedback_done"))
+        await self.show(update, t(lang, "feedback_done"), self.home_row(lang))
 
     async def cmd_cancel(self, update, ctx):
         ctx.user_data.clear()
@@ -157,7 +168,8 @@ class Commands:
         await self.show(
             update,
             f"📊 <b>Thống kê</b>\n👥 Khách: {s['users']} (đang chặn {s['blocked']})\n\n<b>Đơn</b> · cần làm {s['todo']}\n{lines}\n\n<b>Tiền vào</b>\nHôm nay: {money(s['today'])}\n"
-            f"7 ngày: {money(s['week'])}\nTổng: {money(s['total'])}\nĐã hoàn: {money(s['refunded'])}",
+            f"7 ngày: {money(s['week'])}\nTổng: {money(s['total'])}\nĐã hoàn: {money(s['refunded'])}"
+            + (f"\n\n⭐ Đánh giá: {s['stars']:.1f}/5 ({s['ratings']} lượt)".replace(".", ",") if s["ratings"] else ""),
             [[InlineKeyboardButton("🔄 Làm mới", callback_data="A:stats"), InlineKeyboardButton("⚙️ Quản trị", callback_data="A:home")]],
         )
 

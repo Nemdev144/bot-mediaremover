@@ -11,11 +11,11 @@ from .config import Settings
 from .store import Store
 
 # Giá mẫu, chỉ dùng khi TEST_MODE=true.
-TEST_PRICES = {(p, k): (1_000_000, "1-7 ngày") for p, (_, types) in PLATFORMS.items() for k, *_ in types} | {
-    ("facebook", "page"): (3_000_000, "2-14 ngày"),
-    ("facebook", "group"): (5_000_000, "2-14 ngày"),
-    ("facebook", "post"): (500_000, "1-48 giờ"),
-    ("tiktok", "ch"): (5_000_000, "2-14 ngày"),
+TEST_PRICES = {(p, k): (1_000_000, "1-7 ngày", 7) for p, (_, types) in PLATFORMS.items() for k, *_ in types} | {
+    ("facebook", "page"): (3_000_000, "2-14 ngày", 30),
+    ("facebook", "group"): (5_000_000, "2-14 ngày", 30),
+    ("facebook", "post"): (500_000, "1-48 giờ", 7),
+    ("tiktok", "ch"): (5_000_000, "2-14 ngày", 30),
 }
 
 
@@ -30,6 +30,9 @@ def main():
     store = Store(cfg.db, cfg.admins, first=1001 if cfg.test else 2001)  # nút của đơn thử không trùng số đơn thật
     if cfg.test and not store.prices():
         store.set_prices(TEST_PRICES)
+    if cfg.test:  # dữ liệu thử của bản cũ chưa có bảo hành: thêm vào các giá mẫu chưa ai sửa
+        now = store.prices()
+        store.set_prices({k: v for k, v in TEST_PRICES.items() if now.get(k) == (*v[:2], 0)})
     try:
         Bot(cfg, store).build().run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY])
     except InvalidToken:

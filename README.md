@@ -8,11 +8,16 @@
 **Khách hàng**
 - Dán link là bot tự nhận ra nền tảng và dạng nội dung, tính giá theo link thật.
 - 16 nền tảng: Facebook, TikTok, Instagram, YouTube, Threads, X, Reddit, Blogger, WordPress.com, Substack, Discord, Telegram, Shopee, Google Maps, Google Search và website khác.
+- Xem lại link, loại và giá trước khi trả tiền. Khách cũ vào lại thấy ngay đơn đang mở.
 - Trả tiền bằng QR chuyển khoản (VietQR) hoặc USDT.
-- Theo dõi tiến trình đơn, nhận tin khi bắt đầu và khi xong. Giao diện tiếng Việt và tiếng Anh.
+- Theo dõi tiến trình đơn có giờ từng mốc, nhận tin khi bắt đầu, khi có cập nhật và khi xong.
+- Hỏi đáp với admin ngay trong đơn, xác nhận đã gỡ xong hoặc báo vẫn còn thấy, rồi chấm sao.
+- Thấy rõ bảo hành và cam kết hoàn tiền trước khi trả; còn hạn bảo hành thì báo lại ngay trong đơn.
+- Được nhắc một lần nếu đơn chưa trả tiền, tắt được. Giao diện tiếng Việt và tiếng Anh.
 
 **Admin**
 - Nhận đơn kèm link ngay khi khách trả đủ tiền, xử lý bằng nút bấm.
+- Báo tiến độ bằng câu có sẵn hoặc tự viết, trả lời khách mà không lộ tài khoản cá nhân.
 - Sửa dạng khi link thuộc loại giá cao hơn, bot tự báo khách trả phần chênh. Quản lý hoàn tiền.
 - Sửa giá ngay trong bot, thống kê, tìm đơn, chặn khách, gửi thông báo, tải danh sách đơn.
 
@@ -29,6 +34,7 @@
 | `/feedback` | gửi góp ý | | `/admin_broadcast` | gửi thông báo |
 | `/ngonngu`, `/language` | đổi ngôn ngữ | | `/admin_export` | tải danh sách đơn |
 | `/cancel` | bỏ bước đang làm | | `/admin_ping` | kiểm tra bot |
+| `/chinhsach`, `/policy` | hoàn tiền, bảo hành, dữ liệu | | | |
 
 Admin gõ `#1001` để mở nhanh đơn 1001.
 
@@ -44,6 +50,9 @@ cp .env.example .env                           # điền BOT_TOKEN, ADMIN_IDS v�
 ```
 
 Lần đầu chạy, admin gõ `/gia` để nhập giá. Dạng chưa có giá thì khách không thấy và không đặt được.
+Ví dụ: `1.500.000, 1-3 ngày, BH 30 ngày` (`BH vĩnh viễn` cũng được, bỏ trống là không bảo hành).
+
+Link và tin nhắn của đơn đã đóng tự xoá sau 14 ngày, tính từ khi đơn đóng hoặc hết bảo hành; bot chỉ giữ số tiền để thống kê.
 
 | Biến trong `.env` | Ý nghĩa |
 |---|---|
@@ -65,6 +74,7 @@ Không bao giờ đưa tệp `.env` lên GitHub.
 | `mrbot/store.py` | đơn, giá, tiền vào và hàng chờ thông báo (SQLite) |
 | `mrbot/payments.py` | mã chuyển khoản, QR, cổng báo tiền vào có chữ ký |
 | `mrbot/bot.py`, `commands.py`, `texts.py` | màn hình, lệnh và chữ |
+| `mrbot/care.py` | hỏi đáp, cập nhật, đánh giá, nhắc thanh toán |
 | `mrbot/catalog.py` | nền tảng, dạng nội dung và cách đọc giá |
 
 ## Kiểm tra
