@@ -89,7 +89,7 @@ Không bao giờ đưa tệp `.env` lên GitHub.
 
 ## Web admin
 
-Đặt `WEB_SECRET` (từ 32 ký tự), `WEB_LISTEN` và `WEB_URL` thì bot mở một API nội bộ cho web admin: xem số liệu, đơn, khách, giá gợi ý, nhật ký và làm mọi việc như nút trong Telegram. API chỉ nghe trong máy (tệp socket hoặc 127.0.0.1), mỗi yêu cầu có chữ ký HMAC và chỉ dùng được một lần. Admin gõ `/web` để lấy link đăng nhập dùng một lần, hết hạn sau 5 phút. Để trống `WEB_SECRET` là tắt.
+Đặt `WEB_SECRET` (từ 32 ký tự), `WEB_LISTEN` và `WEB_URL` thì bot mở một API nội bộ cho web admin: xem số liệu, đơn, khách, giá gợi ý, nhật ký và làm mọi việc như nút trong Telegram. API chỉ nghe trong máy (tệp socket hoặc 127.0.0.1), mỗi yêu cầu có chữ ký HMAC và chỉ dùng được một lần. Admin gõ `/login` để lấy link đăng nhập dùng một lần, hết hạn sau 5 phút. Để trống `WEB_SECRET` là tắt.
 
 ## Kiểm tra
 

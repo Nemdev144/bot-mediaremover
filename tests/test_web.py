@@ -171,12 +171,14 @@ def test_star_refund_waits_for_telegram(tmp_path):
 
 def test_login_link_works_once(tmp_path):
     async def story(w, call):
-        assert not re.search("example.org", await w.say(KH, "/web"))  # khách không lấy được
+        for cmd in ("/login", "/web"):  # khách không lấy được, kể cả bằng tên lệnh cũ
+            assert not re.search("example.org", await w.say(KH, cmd))
+        assert re.search("example.org", await w.say(ADMIN, "/web"))  # tên cũ vẫn dùng được
         await w.tap(KH, "A:web")
         assert "example.org" not in w.seen(KH)
 
         async def link():
-            return re.search(r"https://example\.org/([\w-]{32})/", await w.say(ADMIN, "/web"))[1]
+            return re.search(r"https://example\.org/([\w-]{32})/", await w.say(ADMIN, "/login"))[1]
 
         first, code = await link(), await link()
         assert not (await call("GET", "/login?code=" + first))[1]["ok"]  # lấy link mới thì link cũ hết tác dụng

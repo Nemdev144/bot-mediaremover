@@ -41,7 +41,7 @@ ADMIN_MENU = [
     ("gia", "Admin: giá gợi ý"),
     ("stats", "Admin: thống kê"),
     ("admin", "Admin: bảng quản trị"),
-    ("web", "Admin: mở web admin"),
+    ("login", "Admin: đăng nhập web admin"),
 ]
 ADMIN_HELP = """<b>Lệnh admin</b>
 /admin bảng quản trị
@@ -49,7 +49,7 @@ ADMIN_HELP = """<b>Lệnh admin</b>
 /viec đơn đang làm
 /gia giá gợi ý khi chốt
 /stats thống kê đơn và tiền
-/web mở web admin
+/login đăng nhập web admin
 /search số đơn, link hoặc tên khách
 /admin_user ID hoặc @username: xem một khách
 /admin_block ID: chặn khách

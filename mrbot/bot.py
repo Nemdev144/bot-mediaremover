@@ -102,7 +102,7 @@ class Bot(Commands, Care, Deal, Stars):
         app.add_handler(CommandHandler("baogia", self.cmd_quotes, private & admin))
         app.add_handler(CommandHandler("viec", self.cmd_todo, private & admin))
         app.add_handler(CommandHandler("gia", self.cmd_price, private & admin))
-        app.add_handler(CommandHandler("web", self.cmd_web, private & admin))
+        app.add_handler(CommandHandler(["login", "web"], self.cmd_web, private & admin))
         self.add_commands(app, private, admin)
         app.add_handler(PreCheckoutQueryHandler(self.pre_checkout))
         app.add_handler(MessageHandler(private & filters.SUCCESSFUL_PAYMENT, self.star_payment))

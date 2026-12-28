@@ -198,7 +198,7 @@ class Web:
     def login(self, data):
         who = self.store.login_take(str(data.get("code") or ""))
         if who not in self.cfg.admins:
-            raise Refuse(410, "Link này đã dùng hoặc hết hạn. Gõ /web trong bot để lấy link mới.")
+            raise Refuse(410, "Link này đã dùng hoặc hết hạn. Gõ /login trong bot để lấy link mới.")
         return {"id": who, "name": self.store.user(who)["name"][:60] or "Admin"}
 
     # ----- xem
