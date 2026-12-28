@@ -8,9 +8,8 @@ from mrbot.store import WAIT
 
 
 async def doing(w):
-    await w.say(KH, GROUP)
+    await w.deal(KH, GROUP)
     w.store.money_in("t", 1001, 5_000_000)
-    w.store.take(1001, ADMIN)
     await w.bot.flush()
 
 
@@ -27,17 +26,17 @@ def test_question_and_answer(tmp_path):
         assert "câu hỏi về đơn #1001" in await w.tap(KH, "q:1001")
         assert "Đã gửi" in await w.say(KH, "Khi nào <xong>? xem https://a.vn/b nhé")
         out = w.seen(ADMIN)
-        assert "Khách hỏi về đơn #1001" in out and "&lt;xong&gt;" in out and "A:reply:1001" in out
+        assert "Khách hỏi đơn #1001" in out and "&lt;xong&gt;" in out and "A:reply:1001" in out
         await w.tap(ADMIN, "A:reply:1001")
-        assert "Đã gửi cho khách" in await w.say(ADMIN, "Dự kiến 3 ngày")
-        assert "MediaRemover trả lời đơn #1001" in w.seen(KH) and "Dự kiến 3 ngày" in w.seen(KH)
+        assert "Đã gửi khách" in await w.say(ADMIN, "Dự kiến 3 ngày")
+        assert "💬 Dự kiến 3 ngày" in w.seen(KH)
         assert str(ADMIN) not in w.seen(KH)
         card = await w.tap(ADMIN, "A:v:1001")
-        assert "Khách: Khi nào" in card and "Admin: Dự kiến" in card
+        assert "Khách: Khi nào" in card and "Bạn: Dự kiến" in card
         # Đang viết dở mà bấm nút khác thì link gửi sau đó là đơn mới, không phải câu hỏi.
         await w.tap(KH, "q:1001")
         await w.tap(KH, "ol:0")
-        assert "Đơn #1002" in await w.say(KH, GROUP + "9")
+        assert "đơn #1002" in await w.say(KH, GROUP + "9")
         await w.tap(KH, "q:1001")
         await w.say(KH, "/cancel")
         await w.say(KH, "thôi")
@@ -52,30 +51,10 @@ def test_question_and_answer(tmp_path):
 def test_too_many_questions(tmp_path):
     async def story(w):
         await doing(w)
-        for i in range(15):
+        for i in range(40):
             assert w.store.ask(1001, KH, str(i))
         await w.tap(KH, "q:1001")
         assert "chờ một chút" in await w.say(KH, "nữa")
-
-    run(tmp_path, story)
-
-
-def test_progress_updates_in_the_customers_language(tmp_path):
-    async def story(w):
-        await doing(w)
-        await w.tap(KH, "l:en")
-        assert "chờ nền tảng trả lời" in await w.tap(ADMIN, "A:up:1001")
-        await w.tap(ADMIN, "A:upd:1001:0")
-        assert "waiting for the platform" in w.seen(KH)
-        assert "Chưa gửi" in await w.tap(ADMIN, "A:upd:1001:0")  # bấm hai lần
-        assert "Update" not in w.seen(KH)
-        await w.tap(ADMIN, "A:upw:1001")
-        await w.say(ADMIN, "Tự viết <b>")
-        assert "Tự viết &lt;b&gt;" in w.seen(KH)
-        view = await w.tap(KH, "o:1001")
-        assert "Payment received" in view and "Work started" in view and "waiting for the platform" in view
-        w.store.finish(1001, ADMIN)
-        assert "Chưa gửi" in await w.tap(ADMIN, "A:upd:1001:1")
 
     run(tmp_path, story)
 
@@ -126,7 +105,7 @@ def test_new_link_instead_of_a_comment(tmp_path):
         await doing(w)
         await w.tap(ADMIN, "A:done:1001")
         await w.tap(KH, "s:1001:5")
-        assert "Đơn #1002" in await w.say(KH, GROUP + "5")
+        assert "đơn #1002" in await w.say(KH, GROUP + "5")
 
     run(tmp_path, story)
 
@@ -139,22 +118,22 @@ def test_payment_reminder(tmp_path):
             await w.bot.flush()
             return w.seen(KH)
 
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         assert await nudge() == ""
-        await w.say(KH, GROUP + "2")
+        await w.deal(KH, GROUP + "2")
         later(w, 3 * 3600 + 5)
         out = await nudge()
         assert "Đơn #1002 vẫn đang chờ" in out and "#1001" not in out  # nhiều đơn chỉ nhắc một
         assert "mu:1" in buttons_in(w, KH)
         assert await nudge() == ""
         assert "không nhắc" in await w.tap(KH, "mu:1")
-        await w.say(KH, GROUP + "3")
+        await w.deal(KH, GROUP + "3")
         later(w, 3 * 3600 + 5)
         assert await nudge() == ""
         assert "bật lại" in await w.tap(KH, "mu:0")
         assert "#1003" in await nudge()
         # Vừa xếp lời nhắc thì khách trả tiền: không được gửi nữa.
-        await w.say(KH, GROUP + "4")
+        await w.deal(KH, GROUP + "4")
         later(w, 3 * 3600 + 5)
         w.store.remind(3 * 3600)
         w.store.money_in("x", 1004, 5_000_000)
@@ -162,7 +141,7 @@ def test_payment_reminder(tmp_path):
         await w.bot.flush()
         assert "vẫn đang chờ" not in w.seen(KH)
         # Đơn quá cũ thì thôi.
-        await w.say(KH, GROUP + "6")
+        await w.deal(KH, GROUP + "6")
         later(w, 30 * 3600)
         assert await nudge() == "" and w.store.order(1005).state == WAIT
 
@@ -171,7 +150,7 @@ def test_payment_reminder(tmp_path):
 
 def test_one_broken_notice_does_not_block_the_rest(tmp_path):
     async def story(w):
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         with w.store.tx() as db:
             db.execute("INSERT INTO outbox(chat_id,kind,order_id) VALUES(?,'user_khong_co',1001)", (KH,))
         w.tg.calls.clear()
@@ -197,4 +176,4 @@ def test_old_database_gets_the_new_tables(tmp_path):
     with sqlite3.connect(path) as db:
         for name in ("events", "ratings", "muted"):
             db.execute(f"DROP TABLE {name}")
-    assert Store(path).stats()["ratings"] == 0
+    assert Store(path).report()["ratings"] == 0

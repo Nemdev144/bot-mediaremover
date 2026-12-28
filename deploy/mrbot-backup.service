@@ -1,0 +1,13 @@
+[Unit]
+Description=Backup MediaRemover bot data
+
+[Service]
+Type=oneshot
+User=mrbot
+Group=mrbot
+UMask=0077
+ExecStart=/opt/mrbot/current/.venv/bin/python /opt/mrbot/current/deploy/backup.py /var/lib/mrbot/data /var/lib/mrbot/backup
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/mrbot

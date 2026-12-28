@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily backup of MediaRemover bot data
+
+[Timer]
+OnCalendar=*-*-* 20:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

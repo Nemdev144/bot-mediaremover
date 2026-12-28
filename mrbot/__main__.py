@@ -10,7 +10,7 @@ from .catalog import PLATFORMS
 from .config import Settings
 from .store import Store
 
-# Giá mẫu, chỉ dùng khi TEST_MODE=true.
+# Giá gợi ý mẫu, chỉ dùng khi TEST_MODE=true.
 TEST_PRICES = {(p, k): (1_000_000, "1-7 ngày", 7) for p, (_, types) in PLATFORMS.items() for k, *_ in types} | {
     ("facebook", "page"): (3_000_000, "2-14 ngày", 30),
     ("facebook", "group"): (5_000_000, "2-14 ngày", 30),
@@ -34,7 +34,7 @@ def main():
         now = store.prices()
         store.set_prices({k: v for k, v in TEST_PRICES.items() if now.get(k) == (*v[:2], 0)})
     try:
-        Bot(cfg, store).build().run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY])
+        Bot(cfg, store).build().run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY, Update.PRE_CHECKOUT_QUERY])
     except InvalidToken:
         sys.exit("Chưa chạy được: Telegram không nhận BOT_TOKEN, kiểm tra lại token.")
 

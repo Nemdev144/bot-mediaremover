@@ -25,10 +25,8 @@ def shift(w, days, order=1001):
 
 
 async def done(w, days=30):
-    w.store.set_prices({("facebook", "group"): (5_000_000, "2-14 ngày", days)})
-    await w.say(KH, GROUP)
+    await w.deal(KH, GROUP, days=days)
     w.store.money_in("t", 1001, 5_000_000, "noi dung ngan hang")
-    w.store.take(1001, ADMIN)
     w.store.ask(1001, KH, "chuyện riêng")
     w.store.finish(1001, ADMIN)
     w.tg.calls.clear()
@@ -74,12 +72,11 @@ def test_price_table_round_trip(tmp_path):
 
 def test_promise_before_paying(tmp_path):
     async def story(w):
-        w.store.set_prices({("facebook", "group"): (5_000_000, "2-14 ngày", 30)})
-        out = await w.say(KH, GROUP + "?x=" + "a" * 600)
-        assert "Bảo hành: 30 ngày" in out and "hoàn 100%" in out and "po:1001" in out
+        await w.say(KH, GROUP + "?x=" + "a" * 600)
+        w.store.quote(1001, 0, 5_000_000, "2-14 ngày", 30, ADMIN)
+        out = await w.tap(KH, "o:1001")
+        assert "Bảo hành: 30 ngày" in out and "hoàn 100%" in out
         assert "không hứa chắc" in await w.tap(KH, "po")
-        w.store.set_prices({("facebook", "group"): (5_000_000, "", 90)})
-        assert "30 ngày" in await w.tap(KH, "o:1001")  # đơn cũ giữ điều đã hứa
         assert "mật khẩu" in await w.say(KH2, "/start")
 
     run(tmp_path, story)
@@ -149,7 +146,6 @@ def test_data_is_deleted_14_days_after_the_warranty(tmp_path):
         assert "đã xoá theo thời hạn" in await w.tap(ADMIN, "A:v:1001") and "A:redo" not in w.seen(ADMIN)
         assert "ALERT" in await w.tap(KH, "g:1001")
         assert "#1001" in await w.say(KH, "/don")
-        await w.say(ADMIN, "/admin_export")
         await w.tap(KH, "q:1001")
         assert "Đã gửi" in await w.say(KH, "hỏi thêm")  # câu hỏi mới cũng được dọn sau
         shift(w, 15)
@@ -164,7 +160,7 @@ def test_open_money_and_work_are_never_deleted(tmp_path):
         with w.store.tx() as db:
             db.execute("UPDATE orders SET updated=updated-100*86400")
         w.store.clean()
-        for name in ("part", "claimed", "new", "doing", "refund"):
+        for name in ("part", "claimed", "doing", "refund"):
             assert w.store.order(ids[name]).link, name
         for name in ("cancel", "done", "refunded", "wait"):
             assert not w.store.order(ids[name]).link, name
@@ -173,7 +169,7 @@ def test_open_money_and_work_are_never_deleted(tmp_path):
         w.store.money_in("cu", ids["wait"], 5_000_000)
         w.tg.calls.clear()
         await w.bot.flush()
-        assert "ĐƠN MỚI" in w.seen(ADMIN) and "hỏi khách" in w.seen(ADMIN)
+        assert "Khách đã trả đủ" in w.seen(ADMIN) and "hỏi khách" in w.seen(ADMIN)
 
     run(tmp_path, story)
 
@@ -181,9 +177,9 @@ def test_open_money_and_work_are_never_deleted(tmp_path):
 def test_customer_deletes_their_own_data(tmp_path):
     async def story(w):
         await done(w)
-        await w.say(KH, GROUP + "7")
+        await w.deal(KH, GROUP + "7")
         w.store.money_in("z", 1002, 5_000_000)
-        await w.say(KH2, GROUP + "8")
+        await w.deal(KH2, GROUP + "8")
         assert "w" in await w.say(KH, "/chinhsach")
         assert "không còn bảo hành" in await w.tap(KH, "w") and w.store.order(1001).link
         assert "Còn 1 đơn" in await w.tap(KH, "w:1")
@@ -195,15 +191,13 @@ def test_customer_deletes_their_own_data(tmp_path):
 
 def test_late_refund_alert(tmp_path):
     async def story(w):
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         w.store.money_in("t", 1001, 5_000_000)
         w.store.refuse(1001, ADMIN)
-        shift(w, 3)
-        w.store.late_refunds(8 * 3600)  # khách chưa gửi nơi nhận thì chưa tính trễ
+        w.store.late_refunds(8 * 3600)  # vừa mới chờ hoàn thì chưa tính trễ
         w.tg.calls.clear()
         await w.bot.flush()
-        assert "chờ hoàn tiền" not in w.seen(ADMIN) and "12 giờ" in w.seen(KH)
-        await w.say(KH, "Vietcombank 0123 Nguyen A")
+        assert "chờ hoàn tiền" not in w.seen(ADMIN) and "nhắn thẳng admin" in w.seen(KH)
         shift(w, 1)
         for want in (True, False):
             w.store.late_refunds(8 * 3600)
@@ -242,21 +236,25 @@ def test_many_people_at_once(tmp_path):
     from mrbot.links import find_links, recognise
 
     store = Store(tmp_path / "r.db", (ADMIN,))
-    store.set_prices({("facebook", "group"): (5_000_000, "", 30)})
     ids = []
     for i in range(6):
         store.set_lang(100 + i, "vi")
         found = recognise(find_links(f"{GROUP}{i}")[0])
-        order, _ = store.add(100 + i, found)
-        ids.append(store.pick(order.id, 100 + i, "group").id)
+        ids.append(store.add(100 + i, found)[0].id)
 
     def press(r, oid, uid):
+        v = store.order(oid).v - (r.random() < 0.2)  # đôi khi bấm nút của báo giá cũ
         actions = [
+            lambda: store.quote(oid, v, r.choice((4_000_000, 5_000_000)), "", 30, ADMIN),
+            lambda: store.quote(oid, v, 5_000_000, "", 30, ADMIN),
+            lambda: store.deny(oid, v, ADMIN) if r.random() < 0.2 else None,
+            lambda: store.ask(oid, uid, "hỏi"),
+            lambda: store.reply(oid, ADMIN, "trả lời"),
+            lambda: store.star_paid(f"s{r.randrange(40)}", oid, uid, 10, store.order(oid).left or 1),
             lambda: store.money_in(f"{r.randrange(40)}", oid, 2_500_000),
             lambda: store.confirm_money(oid, store.order(oid).left, ADMIN),
             lambda: store.claim(oid, uid, "bank"),
             lambda: store.unclaim(oid, ADMIN),
-            lambda: store.take(oid, ADMIN),
             lambda: store.finish(oid, ADMIN),
             lambda: store.again(oid, uid),
             lambda: store.reopen(oid, ADMIN),
@@ -281,8 +279,10 @@ def test_many_people_at_once(tmp_path):
             order = store._get(db, oid)
             money = db.execute("SELECT coalesce(sum(amount),0) FROM payments WHERE order_id=?", (oid,)).fetchone()[0]
             assert order.paid == money, oid
-            if order.state in ("new", "doing", "done"):
+            if order.state in ("doing", "done"):
                 assert order.paid >= order.amount
+            if order.state == "quote":
+                assert not order.paid and not order.claimed
             if order.state in ("wait", "more"):
                 assert order.paid < order.amount
             assert order.link

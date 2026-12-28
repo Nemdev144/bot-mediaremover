@@ -1,0 +1,17 @@
+[Unit]
+Description=Watch the MediaRemover bot and alert the admin on Telegram
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=mrbot-watch
+EnvironmentFile=/etc/mrbot/env
+Environment=PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/mrbot/current/deploy/watch.py /var/lib/mrbot-watch/state.json
+TimeoutStartSec=50
+MemoryMax=100M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/srv

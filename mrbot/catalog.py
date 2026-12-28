@@ -69,6 +69,24 @@ def type_name(platform, key, lang="vi"):
     return next(t[1 if lang == "vi" else 2] for t in PLATFORMS[platform][1] if t[0] == key)
 
 
+# Giá đang ghi trên website, chỉ để admin tham khảo: không bao giờ gửi cho khách và không dùng để chốt.
+# Đổi giá trên website thì sửa lại ở đây.
+WEB_PRICES = {
+    ("facebook", "me"): "1.000.000 – 3.000.000đ, 1-72 giờ",
+    ("facebook", "page"): "từ 3.000.000đ, 2-14 ngày làm việc",
+    ("facebook", "group"): "từ 5.000.000đ, 2-14 ngày làm việc",
+    ("facebook", "post"): "500.000 – 2.000.000đ, 1-48 giờ",
+    ("tiktok", "ch"): "từ 5.000.000đ, 2-14 ngày làm việc",
+    ("tiktok", "vid"): "1.000.000 – 3.000.000đ, 1-7 ngày làm việc",
+    ("tiktok", "shop"): "1.000.000 – 3.000.000đ, 1-7 ngày làm việc",
+}
+
+
+def web_prices(platform, may):
+    """[(tên dạng, giá trên website)] của các dạng mà link có thể là; dạng website chưa có giá thì bỏ qua."""
+    return [(type_name(platform, k), WEB_PRICES[platform, k]) for k in may if (platform, k) in WEB_PRICES]
+
+
 def type_keys(platform):
     return [t[0] for t in PLATFORMS[platform][1]]
 

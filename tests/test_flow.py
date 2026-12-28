@@ -51,6 +51,7 @@ class FakeTelegram(BaseRequest):
         self.calls, self.n, self.blocked, self.wrong = [], 100, set(), []
 
     read_timeout = 5
+    no_invoice, no_refund, waiting, stars, slow_down = False, "", 0, (), 0
 
     async def initialize(self): ...
     async def shutdown(self): ...
@@ -63,10 +64,26 @@ class FakeTelegram(BaseRequest):
         if int(data.get("chat_id", 0) or 0) in self.blocked:
             return 403, json.dumps({"ok": False, "error_code": 403, "description": "Forbidden: bot was blocked by the user"}).encode()
         self.calls.append((name, data))
-        if name in ("sendMessage", "sendPhoto", "editMessageText"):
+        if self.slow_down:
+            text = f"Too Many Requests: retry after {self.slow_down}"
+            return 429, json.dumps(
+                {"ok": False, "error_code": 429, "description": text, "parameters": {"retry_after": self.slow_down}}
+            ).encode()
+        if name == "getWebhookInfo":
+            return self.ok({"url": "", "has_custom_certificate": False, "pending_update_count": self.waiting})
+        if name == "getStarTransactions":
+            skip = int(data.get("offset", 0))
+            return self.ok({"transactions": list(self.stars)[skip : skip + 100]})
+        if name == "sendInvoice" and self.no_invoice:
+            return 400, json.dumps({"ok": False, "error_code": 400, "description": "Bad Request: STARS_INVOICE_INVALID"}).encode()
+        if name == "refundStarPayment" and self.no_refund:
+            return 400, json.dumps({"ok": False, "error_code": 400, "description": "Bad Request: " + self.no_refund}).encode()
+        if name == "sendInvoice":
+            assert 1 <= len(data["title"]) <= 32 and 1 <= len(data["description"]) <= 255 and data["currency"] == "XTR"
+        if name in ("sendMessage", "sendPhoto", "editMessageText", "sendInvoice"):
             try:
                 assert len(data.get("caption", "")) <= 1024 and len(data.get("text", "")) <= 4096
-                check_html(data.get("text") or data.get("caption"))
+                check_html(data.get("text") or data.get("caption") or "")
             except AssertionError as exc:  # thư viện Telegram nuốt mọi lỗi ở đây, nên ghi lại để feed() báo
                 self.wrong.append(repr(exc))
             self.n += 1
@@ -135,12 +152,42 @@ class World:
             },
         )
 
+    async def deal(self, uid, link, amount=5_000_000, eta="2-14 ngày", days=0):
+        """Khách gửi link, admin chốt giá. Trả về màn hình giá chốt và cách trả."""
+        await self.say(uid, link)
+        order = self.store.of_user(uid, 1)[0]
+        assert self.store.quote(order.id, order.v, amount, eta, days, ADMIN)
+        return await self.tap(uid, f"o:{order.id}")
+
+    async def pay_stars(self, uid, payload, stars, charge="c1"):
+        """Telegram hỏi trước rồi báo đã trừ sao; trả về câu trả lời của bot cho lần hỏi."""
+        ask = {"id": "9", "from": self.user(uid), "currency": "XTR", "total_amount": stars, "invoice_payload": payload}
+        await self.feed(uid, {"pre_checkout_query": ask})
+        answer = next(d for name, d in self.tg.calls if name == "answerPreCheckoutQuery")
+        if answer.get("ok") in (True, "true"):
+            await self.stars_taken(uid, payload, stars, charge)
+            return True
+        assert answer["error_message"]
+        return False
+
+    async def stars_taken(self, uid, payload, stars, charge="c1"):
+        paid = {
+            "currency": "XTR", "total_amount": stars, "invoice_payload": payload,
+            "telegram_payment_charge_id": charge, "provider_payment_charge_id": "",
+        }  # fmt: skip
+        msg = {"message_id": 7, "date": 1, "chat": {"id": uid, "type": "private"}, "from": self.user(uid), "successful_payment": paid}
+        return await self.feed(uid, {"message": msg})
+
     def seen(self, uid):
         """Chữ và nút mà người này vừa nhận."""
         out = []
         for name, d in self.tg.calls:
             if int(d.get("chat_id", 0) or 0) == uid and name.startswith(("send", "edit")):
-                out.append(str(d.get("text") or d.get("caption") or "") + " " + json.dumps(d.get("reply_markup") or "", ensure_ascii=False))
+                out.append(
+                    str(d.get("text") or d.get("caption") or d.get("title") or "")
+                    + " "
+                    + json.dumps(d.get("reply_markup") or "", ensure_ascii=False)
+                )
             if name == "answerCallbackQuery" and d.get("text"):
                 out.append("ALERT " + d["text"])
         return "\n".join(out)
@@ -161,52 +208,42 @@ def run(tmp_path, story, **cfg):
     asyncio.run(go())
 
 
-def test_group_link_costs_group_price_and_reaches_admin(tmp_path):
+def test_whole_order(tmp_path):
     async def story(w):
-        assert "Facebook" in await w.say(KH, "/start")
-        assert "1.000.000đ" in await w.tap(KH, "p:facebook")
-        assert "Gửi link" in await w.tap(KH, "t:facebook:me")
         out = await w.say(KH, GROUP)
-        assert "không phải Facebook · Facebook cá nhân" in out and "5.000.000đ" in out
-        assert pay_code(1001) not in out and pay_code(1001) in await w.tap(KH, "m:1001:")
-        assert "r:1001" not in out  # link rõ dạng thì không cho đổi
-        assert "ALERT" in await w.tap(KH, "k:1001:me")
+        assert "Đã nhận link, đơn #1001" in out and "đ</b>" not in out and "m:1001" not in out  # khách chưa thấy giá nào
+        assert "Link mới" in w.seen(ADMIN) and "A:price:1001:0" in w.seen(ADMIN)
+        assert "A:sug:1001:0:group" in await w.tap(ADMIN, "A:price:1001:0")
         assert "ALERT" in await w.tap(KH2, "o:1001")  # đơn của người khác
+        await w.tap(ADMIN, "A:sug:1001:0:group")
+        assert "Đơn #1001: giá chốt 5.000.000đ" in w.seen(KH) and pay_code(1001) not in w.seen(KH)
+        assert pay_code(1001) in await w.tap(KH, "m:1001:bank")
         assert "Đang kiểm tra" in await w.tap(KH, "c:1001:bank:5000000")
         assert "cần kiểm tra" in w.seen(ADMIN)
         await w.tap(ADMIN, "A:ask:got:1001:5000000")
         out = await w.tap(ADMIN, "A:got:1001:5000000")
-        assert "ĐƠN MỚI, ĐÃ THANH TOÁN 5.000.000đ" in out and GROUP in out and "Đã nhận đủ tiền" in w.seen(KH)
+        assert "5.000.000đ, đã trả đủ" in out and "đã trả đủ 5" not in w.seen(ADMIN) and GROUP in out and "Đã nhận đủ tiền" in w.seen(KH)
         assert "ALERT" in await w.tap(ADMIN, "A:got:1001:5000000")
         assert "1001" in await w.say(ADMIN, "/viec")
-        await w.tap(ADMIN, "A:take:1001")
-        assert "đang được xử lý" in w.seen(KH)
-        assert "ALERT" in await w.tap(ADMIN, "A:take:1001")
+        assert w.store.order(1001).state == "doing" and "ALERT" in await w.tap(ADMIN, "A:take:1001")  # nút của bản trước
         await w.tap(ADMIN, "A:ask:done:1001")
         await w.tap(ADMIN, "A:done:1001")
         assert "đã xong" in w.seen(KH)
-        assert "Xong" in await w.say(KH, "/don")
+        assert "Hoàn thành" in await w.say(KH, "/don")
         assert "Không có đơn" in await w.say(ADMIN, "/viec")
 
     run(tmp_path, story)
 
 
-def test_unsure_link_wrong_type_extra_money_then_refund(tmp_path):
+def test_part_payment_then_stop(tmp_path):
     async def story(w):
-        out = await w.say(KH, "https://www.facebook.com/abc.xyz")
-        assert "k:1001:me" in out and "k:1001:page" in out and "k:1001:group" not in out
-        assert "ALERT" in await w.tap(KH, "k:1001:post")
-        assert "r:1001" in await w.tap(KH, "k:1001:me")
+        await w.deal(KH, GROUP)
         w.store.money_in("t1", 1001, 1_000_000)
-        assert "ALERT" in await w.tap(KH, "r:1001")
-        await w.bot.flush()
-        assert "Bot chưa chắc dạng này" in w.seen(ADMIN)
-        assert "thêm 2.000.000đ" in await w.tap(ADMIN, "A:wrong:1001")
-        await w.tap(ADMIN, "A:set:1001:page")
-        assert "trả thêm <b>2.000.000đ" in w.seen(KH) and "x:1001" in w.seen(KH)
+        assert "x:1001" in await w.tap(KH, "o:1001") and "4.000.000đ" in w.seen(KH)
+        assert "ALERT" in await w.tap(ADMIN, "A:price:1001:2")  # đã nhận tiền thì giá không đổi được nữa
         await w.tap(KH, "x:1001")
         assert "Chờ hoàn tiền" in await w.tap(KH, "xx:1001")
-        assert "đã gửi" in (await w.say(KH, "Vietcombank 0011 NGUYEN A")).lower()
+        await w.say(KH, "Vietcombank 0011 NGUYEN A")
         assert "Vietcombank 0011" in w.seen(ADMIN)
         await w.tap(ADMIN, "A:back:1001")
         assert "Đã hoàn 1.000.000đ" in w.seen(KH)
@@ -214,31 +251,37 @@ def test_unsure_link_wrong_type_extra_money_then_refund(tmp_path):
     run(tmp_path, story)
 
 
-def test_bad_links_and_short_links(tmp_path):
+def test_every_kind_of_link(tmp_path):
     async def story(w):
         assert "chưa thấy link" in await w.say(KH, "xin chào")
-        assert "Bot thấy 2 link" in await w.say(KH, GROUP + " " + GROUP + "9")
         assert "trang chung" in await w.say(KH, "https://facebook.com/")
-        assert "chưa nhận loại" in await w.say(KH, "https://www.instagram.com/abc/")  # chưa có giá
-        assert "chưa nhận loại" in await w.say(KH, "https://www.linkedin.com/in/a")
-        assert "TikTok · Video" in await w.say(KH, "https://vt.tiktok.com/real/")
-        assert w.store.order(1001).link.startswith("https://www.tiktok.com/@a/video")
-        await w.say(KH, "https://vt.tiktok.com/evil/")  # không được đi tới địa chỉ nội bộ
-        assert "không có" not in await w.say(KH, "/ngonngu")
+        assert w.store.of_user(KH) == []
+        for link, name in (
+            ("https://www.instagram.com/abc/", "Instagram"),  # chưa có giá gợi ý
+            ("https://www.linkedin.com/in/a", "Trang khác"),
+            ("https://vt.tiktok.com/evil/", "TikTok"),  # không được đi tới địa chỉ nội bộ
+        ):
+            assert "Đã nhận link" in await w.say(KH, link), link
+            assert "Link mới" in w.seen(ADMIN) and name in w.seen(ADMIN) and "A:price:" in w.seen(ADMIN), link
+        assert "linkedin.com" in await w.say(ADMIN, "#1002") and "mở link xem trước" in w.seen(ADMIN)
+        assert await w.say(KH, "https://vt.tiktok.com/real/") and "TikTok · Video" in w.seen(ADMIN)
+        assert w.store.order(1004).link.startswith("https://www.tiktok.com/@a/video")
         assert "Paste a new link" in await w.tap(KH, "l:en")
-        assert "Awaiting payment" in await w.say(KH, "/orders")
+        assert "In discussion" in await w.say(KH, "/orders")
 
     run(tmp_path, story)
 
 
 def test_customer_cannot_use_admin(tmp_path):
     async def story(w):
-        for text in ("/admin", "/viec", "/gia", "💰 Bảng giá", "🛠 Đơn cần làm", "#1001"):
+        for text in ("/admin", "/baogia", "💬 Đang trao đổi", "/viec", "/gia", "📊 Thống kê", "🔧 Đang làm", "#1001"):
             out = await w.say(KH, text)
             assert "A:" not in out and "Menu admin" not in out
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         await w.tap(KH, "A:got:1001:5000000")
         await w.tap(KH, "A:pt:facebook:group")
+        for data in ("A:sug:1001:2:group", "A:price:1001:2", "A:reply:1001", "A:v:1001", "A:deny:1001:1"):
+            await w.tap(KH, data)
         await w.say(KH, "10k")
         assert w.store.order(1001).state == "wait" and w.store.prices()["facebook", "group"][0] == 5_000_000
 
@@ -253,11 +296,10 @@ def test_admin_prices(tmp_path):
         assert "Chưa hiểu" in await w.say(ADMIN, "1.500k")
         assert "Đã lưu" in await w.say(ADMIN, "1tr5, 1-3 ngày")
         assert w.store.prices()["youtube", "vid"] == (1_500_000, "1-3 ngày", 0)
-        assert "YouTube" in await w.say(KH, "/start")
         await w.tap(ADMIN, "A:pt:youtube:vid")
         await w.say(ADMIN, "bỏ")
         assert ("youtube", "vid") not in w.store.prices()
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         assert "#1001" in await w.say(ADMIN, "#1001")
         assert "1001" in await w.say(ADMIN, "📋 Tất cả đơn")
 
@@ -266,8 +308,8 @@ def test_admin_prices(tmp_path):
 
 def test_usdt_and_not_seen(tmp_path):
     async def story(w):
-        await w.say(KH, GROUP)
-        assert "m:1001:usdt" in await w.tap(KH, "m:1001:")
+        await w.deal(KH, GROUP)
+        assert "m:1001:usdt" in await w.tap(KH, "o:1001")
         assert "192.311" in await w.tap(KH, "m:1001:usdt")
         await w.tap(KH, "c:1001:usdt:5000000")
         assert "192.311 USDT" in w.seen(ADMIN)
@@ -291,7 +333,7 @@ def test_hub_money(tmp_path):
             return e.code, ""
 
     async def story(w):
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         assert "c:1001" not in await w.tap(KH, "m:1001:")
         await w.bot.start(w.app)
         try:
@@ -306,10 +348,10 @@ def test_hub_money(tmp_path):
             w.tg.calls.clear()
             assert (await send(transaction_id="2", amount=3_000_000, code=code))[1] == "paid"
             for _ in range(50):
-                if "ĐƠN MỚI" in w.seen(ADMIN):
+                if "Khách đã trả đủ" in w.seen(ADMIN):
                     break
                 await asyncio.sleep(0.05)
-            assert "ĐƠN MỚI" in w.seen(ADMIN) and GROUP in w.seen(ADMIN)
+            assert "Khách đã trả đủ" in w.seen(ADMIN) and GROUP in w.seen(ADMIN)
             assert (await send(transaction_id="3", amount=9000, code="999"))[1] == "unknown"
             assert (await send(transaction_id="4", amount=9000, code=code))[1] == "extra"
         finally:
@@ -325,7 +367,7 @@ def test_hub_money(tmp_path):
 
 def test_admin_notice_waits_until_admin_opens_bot(tmp_path):
     async def story(w):
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         w.tg.blocked.add(ADMIN)
         w.store.money_in("t", 1001, 5_000_000)
         await w.bot.flush()
@@ -334,7 +376,7 @@ def test_admin_notice_waits_until_admin_opens_bot(tmp_path):
             db.execute("UPDATE outbox SET next=0")
         w.tg.calls.clear()
         await w.bot.flush()
-        assert "ĐƠN MỚI" in w.seen(ADMIN) and not w.store.notices()
+        assert "Khách đã trả đủ" in w.seen(ADMIN) and not w.store.notices()
 
     run(tmp_path, story)
 
@@ -343,17 +385,17 @@ def test_test_mode(tmp_path):
     async def story(w):
         assert "đang chạy thử" in await w.say(KH, GROUP)
         assert "đang chạy thử" in await w.tap(KH, "T:1001:5000000")
-        await w.say(ADMIN, GROUP)
+        await w.deal(ADMIN, GROUP)
         out = await w.tap(ADMIN, "m:1001:")
         assert "KHÔNG CHUYỂN TIỀN" in out and "T:1001:5000000" in out
-        assert "ĐƠN MỚI" in await w.tap(ADMIN, "T:1001:5000000")
+        assert "Khách đã trả đủ" in await w.tap(ADMIN, "T:1001:5000000")
 
     run(tmp_path, story, test=True)
 
 
 def test_fake_payment_button_is_dead_outside_test_mode(tmp_path):
     async def story(w):
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         assert "T:1001" not in await w.tap(KH, "m:1001:")
         assert "ALERT" in await w.tap(KH, "T:1001:5000000")
         assert w.store.order(1001).state == "wait"
@@ -365,7 +407,7 @@ def test_customer_commands(tmp_path):
     async def story(w):
         assert "Cách dùng" in await w.say(KH, "/help") and "Lệnh admin" not in w.seen(KH)
         assert "Lệnh admin" in await w.say(ADMIN, "/help")
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         assert "Đang mở: 1" in await w.say(KH, "/profile")
         assert "o:1001" in await w.say(KH, "/search 1001")
         assert "Không tìm thấy" in await w.say(KH2, "/search 1001")
@@ -384,18 +426,15 @@ def test_customer_commands(tmp_path):
 
 def test_admin_commands(tmp_path):
     async def story(w):
-        for text in ("/stats", "/admin_ping", "/admin_export", "/admin_user 12", "/admin_block 12", "/admin_broadcast x"):
+        for text in ("/stats", "/admin_ping", "/admin_user 12", "/admin_block 12", "/admin_broadcast x"):
             await w.say(KH, text)
             assert not w.store.is_blocked(12) and "Thống kê" not in w.seen(KH) and "ID: " not in w.seen(KH)
-            assert all(name != "sendDocument" for name, _ in w.tg.calls)
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         w.store.money_in("t", 1001, 5_000_000)
-        assert "Hôm nay: 5.000.000đ" in await w.say(ADMIN, "/stats")
+        assert "Tiền vào: <b>5.000.000đ" in await w.say(ADMIN, "/stats")
         assert "đang chạy" in await w.say(ADMIN, "/admin_ping")
         assert "A:v:1001" in await w.say(ADMIN, "/search U<11")
         assert "Đã trả: 5.000.000đ" in await w.say(ADMIN, "/admin_user 11")
-        await w.say(ADMIN, "/admin_export")
-        assert any(name == "sendDocument" for name, _ in w.tg.calls)
         assert "Đã chặn" in await w.say(ADMIN, "/admin_block 12")
         assert await w.say(KH2, "/start") == ""
         assert "Không chặn được" in await w.say(ADMIN, f"/admin_block {ADMIN}")
@@ -422,7 +461,7 @@ async def one_of_each(w):
     ids = {}
 
     async def new(name, link=GROUP):
-        await w.say(KH, f"{link}{len(ids)}")
+        await w.deal(KH, f"{link}{len(ids)}")
         ids[name] = max(o.id for o in w.store.of_user(KH, 1))
         return ids[name]
 
@@ -435,20 +474,15 @@ async def one_of_each(w):
     w.store.drop(await new("cancel"), KH)
     w.store.money_in("part", await new("part"), 1_000_000)
     w.store.claim(await new("claimed"), KH, "bank")
-    await paid("new")
-    w.store.take(await paid("doing"), ADMIN)
+    await paid("doing")
     done = await paid("done")
-    w.store.take(done, ADMIN)
     w.store.finish(done, ADMIN)
     w.store.refuse(await paid("refund"), ADMIN)
     back = await paid("refunded")
     w.store.refuse(back, ADMIN)
     w.store.refunded(back, ADMIN)
-    await w.say(KH, FB + "groups/77/posts/1")
-    more = w.store.of_user(KH, 1)[0].id
-    w.store.money_in("m", more, 500_000)
-    w.store.retype(more, "group", ADMIN)
-    await w.say(KH, FB + "ten.trang")  # đơn chưa chọn dạng
+    await w.say(KH, f"{FB}ten.trang{len(ids)}")  # chưa rõ là cá nhân hay Fanpage
+    ids["quote"] = w.store.of_user(KH, 1)[0].id
     await w.bot.flush()
     return ids
 
@@ -474,10 +508,10 @@ def test_press_every_button_everywhere(tmp_path, who, lang):
         await one_of_each(w)
         await w.tap(who, "l:" + lang)
         names = ["menu", "cancel", "xyz"] + [n for n, _ in USER_MENU + USER_MENU_EN + (ADMIN_MENU if who == ADMIN else [])]
-        names += ["admin_user 11", "admin_export", "admin_ping", "admin_broadcast hi", "admin_user", "admin_block"] if who == ADMIN else []
+        names += ["admin_user 11", "admin_ping", "admin_broadcast hi", "admin_user", "admin_block"] if who == ADMIN else []
         todo, seen = [], set()
         for name in [*names, "search facebook", "search zzz"]:
-            assert await w.say(who, "/" + name) or name == "admin_export", name
+            assert await w.say(who, "/" + name), name
             todo += buttons_in(w, who)
         while todo:
             data = todo.pop(0)
@@ -490,17 +524,18 @@ def test_press_every_button_everywhere(tmp_path, who, lang):
             todo += buttons_in(w, who)
         assert len(seen) > (60 if who == ADMIN else 25), len(seen)
 
-    run(tmp_path, story, usdt_address="Txyz", usdt_rate=26000, support="@hotro", website="https://example.org")
+    run(tmp_path, story, usdt_address="Txyz", usdt_rate=26000, support="@hotro", website="https://example.org", stars_rate=338)
 
 
 def test_every_state_reads_well(tmp_path):
     async def story(w):
         ids = await one_of_each(w)
         want = {
+            "quote": "Đã nhận link",
+            "wait": "giá chốt",
             "cancel": "Đã huỷ",
-            "part": "· 4.000.000đ</b>",
+            "part": "Còn thiếu <b>4.000.000đ",
             "claimed": "Đang kiểm tra tiền",
-            "new": "✅ Thanh toán  ›  ▫️ Xử lý",
             "doing": "🔧 Xử lý",
             "done": "✅ Hoàn tất",
             "refund": "Chờ hoàn tiền",
@@ -516,13 +551,18 @@ def test_every_state_reads_well(tmp_path):
 
 def test_cancelled_order_reopens_when_money_arrives(tmp_path):
     async def story(w):
-        await w.say(KH, GROUP)
+        await w.deal(KH, GROUP)
         assert "ALERT" in await w.tap(KH2, "d:1001")
-        assert "Đã huỷ" in await w.tap(KH, "d:1001")
-        assert "ALERT" in await w.tap(KH, "d:1001")
+        assert "Giá đã chốt <b>5.000.000đ</b> sẽ mất" in await w.tap(KH, "d:1001") and "o:1001" in w.seen(KH)
+        assert (
+            "ALERT" in await w.tap(KH2, "dy:1001:1") and "ALERT" in await w.tap(KH, "dy:1001") and "ALERT" in await w.tap(KH, "dy:1001:0")
+        )
+        assert w.store.order(1001).state == "wait"
+        assert "Đã huỷ" in await w.tap(KH, "dy:1001:1")
+        assert "ALERT" in await w.tap(KH, "d:1001") and "ALERT" in await w.tap(KH, "dy:1001:2")
         assert w.store.money_in("t", 1001, 5_000_000) == "paid"
         await w.bot.flush()
-        assert "ĐƠN MỚI" in w.seen(ADMIN)
+        assert "Khách đã trả đủ" in w.seen(ADMIN)
         assert "ALERT" in await w.tap(KH, "d:1001")
 
     run(tmp_path, story)
@@ -534,8 +574,12 @@ def test_buttons_from_an_old_database(tmp_path):
             "A:v:77",
             "A:take:77",
             "A:ask:got:77:5",
-            "A:wrong:77",
-            "A:set:77:page",
+            "A:price:77:0",
+            "A:sug:77:0:page",
+            "A:deal:77:1",
+            "ok:77:1",
+            "bid:77:1",
+            "rq:77",
             "o:77",
             "k:77:me",
             "c:77:bank:1",

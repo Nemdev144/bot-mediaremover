@@ -1,0 +1,38 @@
+[Unit]
+Description=MediaRemover Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mrbot
+Group=mrbot
+WorkingDirectory=/var/lib/mrbot
+Environment=PYTHONPATH=/opt/mrbot/current PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/mrbot/current/.venv/bin/python -m mrbot
+Restart=always
+RestartSec=10
+UMask=0077
+# Tệp socket cho web admin; giữ nguyên thư mục khi bot khởi động lại để web không mất kết nối
+RuntimeDirectory=mrbot
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+MemoryMax=300M
+CPUQuota=50%
+TasksMax=64
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/mrbot
+InaccessiblePaths=-/srv
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

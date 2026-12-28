@@ -113,15 +113,15 @@ def handle(cfg, store, body):
 class Receiver:
     """Cổng HTTP nội bộ (127.0.0.1) nhận báo tiền vào."""
 
-    def __init__(self, cfg, store, wake):
+    def __init__(self, cfg, store, wake, health=lambda: (True, {"result": "up"})):
         class Handler(BaseHTTPRequestHandler):
             timeout = 10
 
             def log_message(self, *args):
                 pass
 
-            def reply(self, code, text):
-                body = json.dumps({"ok": code < 300, "result": text}).encode()
+            def reply(self, code, text, **more):
+                body = json.dumps({"ok": code < 300, "result": text, **more}).encode()
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -129,7 +129,10 @@ class Receiver:
                 self.wfile.write(body)
 
             def do_GET(self):
-                self.reply(200, "up") if self.path == "/health" else self.reply(404, "not found")
+                if self.path != "/health":
+                    return self.reply(404, "not found")
+                good, about = health()
+                self.reply(200 if good else 503, about.pop("result"), **about)
 
             def do_POST(self):
                 size = self.headers.get("Content-Length", "")
@@ -139,7 +142,9 @@ class Receiver:
                     self.close_connection = True
                     return self.reply(413, "size")
                 body = self.rfile.read(int(size))
-                if not signed_ok(cfg.hub_secret, self.headers.get("X-Hub-Timestamp"), self.headers.get("X-Hub-Signature"), body):
+                if not cfg.hub_secret or not signed_ok(
+                    cfg.hub_secret, self.headers.get("X-Hub-Timestamp"), self.headers.get("X-Hub-Signature"), body
+                ):
                     return self.reply(401, "signature")
                 try:
                     code, text = handle(cfg, store, body)

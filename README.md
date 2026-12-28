@@ -1,39 +1,46 @@
 <p align="center"><img src="assets/avatar.jpg" width="120" alt="MediaRemover"></p>
 <h1 align="center">MediaRemover Bot</h1>
-<p align="center">Bot Telegram nhận đơn gỡ nội dung: khách gửi link, xem giá, thanh toán; admin nhận đơn kèm link.<br>
+<p align="center">Bot Telegram nhận đơn gỡ nội dung: khách gửi link, trao đổi và chốt giá ngay trong bot, trả tiền; admin làm rồi báo kết quả.<br>
 <a href="https://t.me/MediaRemoverHelpBot">@MediaRemoverHelpBot</a> · <a href="https://mediaremover.net">mediaremover.net</a></p>
 
 ## Chức năng
 
 **Khách hàng**
-- Dán link là bot tự nhận ra nền tảng và dạng nội dung, tính giá theo link thật.
+- Dán một hoặc nhiều link, mỗi link là một đơn có giá riêng. Bot tự nhận ra nền tảng và dạng nội dung.
+- Nhắn qua lại với admin như trò chuyện bình thường. Có nhiều đơn mà chưa rõ nói về đơn nào thì bot hỏi lại.
+- Chốt giá xong mới có nút trả tiền; trả tiền là đồng ý giá.
 - 16 nền tảng: Facebook, TikTok, Instagram, YouTube, Threads, X, Reddit, Blogger, WordPress.com, Substack, Discord, Telegram, Shopee, Google Maps, Google Search và website khác.
-- Xem lại link, loại và giá trước khi trả tiền. Khách cũ vào lại thấy ngay đơn đang mở.
-- Trả tiền bằng QR chuyển khoản (VietQR) hoặc USDT.
-- Theo dõi tiến trình đơn có giờ từng mốc, nhận tin khi bắt đầu, khi có cập nhật và khi xong.
-- Hỏi đáp với admin ngay trong đơn, xác nhận đã gỡ xong hoặc báo vẫn còn thấy, rồi chấm sao.
+- Khách cũ vào lại thấy ngay đơn đang mở.
+- Trả tiền bằng QR chuyển khoản (VietQR), Telegram Stars hoặc USDT.
+- Theo dõi tiến trình đơn có giờ từng mốc, nhận tin khi bắt đầu và khi xong.
+- Xác nhận đã gỡ xong hoặc báo vẫn còn thấy, rồi chấm sao.
 - Thấy rõ bảo hành và cam kết hoàn tiền trước khi trả; còn hạn bảo hành thì báo lại ngay trong đơn.
-- Được nhắc một lần nếu đơn chưa trả tiền, tắt được. Giao diện tiếng Việt và tiếng Anh.
+- Được nhắc một lần nếu đã chốt giá mà chưa trả tiền, tắt được. Giao diện tiếng Việt và tiếng Anh.
 
 **Admin**
-- Nhận đơn kèm link ngay khi khách trả đủ tiền, xử lý bằng nút bấm.
-- Báo tiến độ bằng câu có sẵn hoặc tự viết, trả lời khách mà không lộ tài khoản cá nhân.
-- Sửa dạng khi link thuộc loại giá cao hơn, bot tự báo khách trả phần chênh. Quản lý hoàn tiền.
-- Sửa giá ngay trong bot, thống kê, tìm đơn, chặn khách, gửi thông báo, tải danh sách đơn.
+- Bốn bước: trao đổi, chốt giá, làm, hoàn thành hoặc không làm được. Mỗi đơn chỉ có một thẻ mới nhất trong khung chat.
+- Chốt giá bằng giá gợi ý hoặc gõ giá, thời gian và bảo hành trong một dòng.
+- Được nhắc khi khách chờ trả lời quá 15 phút, cả ngày lẫn đêm.
+- Khách trả đủ tiền là đơn tự chuyển sang đang làm.
+- Trả lời khách bằng nút hoặc trả lời thẳng vào thẻ đơn, không lộ tài khoản cá nhân.
+- Thống kê theo hôm nay, 7 ngày, tháng này hoặc tất cả: link nhận, đã chốt, hoàn thành, không làm được, tiền vào và đã hoàn.
+- Hoàn tiền: khách nhắn thẳng admin bằng nút có sẵn số đơn, bot không hỏi và không lưu số tài khoản. Đơn trả bằng sao thì bot trả sao thẳng về tài khoản khách.
+- Tiền vào không rõ của ai thì gắn được vào đúng đơn; khách trả dư thì có nhắc trả lại.
+- Sửa giá gợi ý ngay trong bot, tìm đơn, chặn khách, gửi thông báo.
 
 ## Lệnh
 
 | Khách | Việc | | Admin | Việc |
 |---|---|---|---|---|
 | `/start`, `/menu` | gửi link cần gỡ | | `/admin` | bảng quản trị |
-| `/don`, `/orders` | đơn của tôi | | `/viec` | đơn cần làm |
-| `/search` | tìm đơn | | `/gia` | bảng giá |
+| `/don`, `/orders` | đơn của tôi | | `/viec` | đơn đang làm |
+| `/search` | tìm đơn | | `/gia` | giá gợi ý |
 | `/profile` | tài khoản | | `/stats` | thống kê |
 | `/help` | hướng dẫn | | `/admin_user` | xem một khách |
 | `/support` | liên hệ hỗ trợ | | `/admin_block`, `/admin_unblock` | chặn, bỏ chặn |
 | `/feedback` | gửi góp ý | | `/admin_broadcast` | gửi thông báo |
-| `/ngonngu`, `/language` | đổi ngôn ngữ | | `/admin_export` | tải danh sách đơn |
-| `/cancel` | bỏ bước đang làm | | `/admin_ping` | kiểm tra bot |
+| `/ngonngu`, `/language` | đổi ngôn ngữ | | `/admin_ping` | kiểm tra bot |
+| `/cancel` | bỏ bước đang làm | | `/baogia` | đơn đang trao đổi |
 | `/chinhsach`, `/policy` | hoàn tiền, bảo hành, dữ liệu | | | |
 
 Admin gõ `#1001` để mở nhanh đơn 1001.
@@ -49,7 +56,7 @@ cp .env.example .env                           # điền BOT_TOKEN, ADMIN_IDS v�
 .venv/bin/python -m mrbot                      # Windows: .\run.ps1
 ```
 
-Lần đầu chạy, admin gõ `/gia` để nhập giá. Dạng chưa có giá thì khách không thấy và không đặt được.
+Admin gõ `/gia` để nhập giá gợi ý (không bắt buộc). Khách không thấy bảng này.
 Ví dụ: `1.500.000, 1-3 ngày, BH 30 ngày` (`BH vĩnh viễn` cũng được, bỏ trống là không bảo hành).
 
 Link và tin nhắn của đơn đã đóng tự xoá sau 14 ngày, tính từ khi đơn đóng hoặc hết bảo hành; bot chỉ giữ số tiền để thống kê.
@@ -61,7 +68,8 @@ Link và tin nhắn của đơn đã đóng tự xoá sau 14 ngày, tính từ k
 | `PAYMENT_*` | tài khoản nhận chuyển khoản |
 | `PAYMENT_HUB_SECRET` | khoá ký của dịch vụ báo tiền vào; để trống thì admin xác nhận bằng tay |
 | `USDT_ADDRESS`, `USDT_RATE` | nhận USDT, admin xác nhận bằng tay |
-| `SUPPORT`, `WEBSITE` | nút hỗ trợ và website |
+| `STARS_RATE` | số đồng cho 1 sao Telegram, mặc định 338; `0` là không nhận sao |
+| `SUPPORT`, `WEBSITE` | tài khoản admin (`@ten`) để khách nhắn khi cần hỗ trợ hoặc hoàn tiền, và website |
 | `TEST_MODE` | `true`: chỉ admin dùng được, giá mẫu, không có tiền thật, dữ liệu riêng |
 
 Không bao giờ đưa tệp `.env` lên GitHub.
@@ -74,8 +82,14 @@ Không bao giờ đưa tệp `.env` lên GitHub.
 | `mrbot/store.py` | đơn, giá, tiền vào và hàng chờ thông báo (SQLite) |
 | `mrbot/payments.py` | mã chuyển khoản, QR, cổng báo tiền vào có chữ ký |
 | `mrbot/bot.py`, `commands.py`, `texts.py` | màn hình, lệnh và chữ |
+| `mrbot/deal.py` | nhận link, trao đổi, chốt giá |
+| `mrbot/stars.py` | hoá đơn và hoàn trả Telegram Stars |
 | `mrbot/care.py` | hỏi đáp, cập nhật, đánh giá, nhắc thanh toán |
 | `mrbot/catalog.py` | nền tảng, dạng nội dung và cách đọc giá |
+
+## Web admin
+
+Đặt `WEB_SECRET` (từ 32 ký tự), `WEB_LISTEN` và `WEB_URL` thì bot mở một API nội bộ cho web admin: xem số liệu, đơn, khách, giá gợi ý, nhật ký và làm mọi việc như nút trong Telegram. API chỉ nghe trong máy (tệp socket hoặc 127.0.0.1), mỗi yêu cầu có chữ ký HMAC và chỉ dùng được một lần. Admin gõ `/web` để lấy link đăng nhập dùng một lần, hết hạn sau 5 phút. Để trống `WEB_SECRET` là tắt.
 
 ## Kiểm tra
 
@@ -85,3 +99,21 @@ ruff check . && pytest -q
 ```
 
 Bộ thử chạy bot với một Telegram giả: gõ mọi lệnh, bấm mọi nút ở từng trạng thái đơn, và đối chiếu hơn 250 mẫu link.
+
+## Chạy trên máy chủ
+
+Thư mục `deploy/` có dịch vụ systemd (`mrbot.service`, tài khoản riêng, giới hạn RAM) và sao lưu hằng ngày (`mrbot-backup.timer`, giữ 7 bản).
+
+Lấy lại dữ liệu từ một bản sao lưu:
+
+```bash
+systemctl stop mrbot
+cd /var/lib/mrbot
+mv data/bot.db data/bot.db.hong; rm -f data/bot.db-wal data/bot.db-shm
+cp backup/bot-NGAY-GIO.db data/bot.db
+chown mrbot:mrbot data/bot.db
+systemctl start mrbot
+```
+Mã nằm ở `/opt/mrbot/current`, dữ liệu ở `/var/lib/mrbot`, cấu hình ở `/etc/mrbot/env`. Mỗi token chỉ chạy được ở một nơi.
+
+`deploy/watch.py` (`mrbot-watch.timer`) chạy riêng với bot: mỗi phút hỏi `/health`, nhắn Telegram cho admin khi bot ngừng quá 3 phút, chạy lại, hoặc gặp lỗi.

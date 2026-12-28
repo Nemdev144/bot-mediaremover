@@ -5,14 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 from html import escape
+from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from telegram import BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, ReplyKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram.error import BadRequest, Conflict, Forbidden, NetworkError, RetryAfter, TelegramError, TimedOut
 from telegram.ext import (
     Application,
     ApplicationHandlerStop,
@@ -20,24 +21,37 @@ from telegram.ext import (
     CommandHandler,
     Defaults,
     MessageHandler,
+    PreCheckoutQueryHandler,
     TypeHandler,
     filters,
 )
 
-from .care import CARE_KINDS, SAY, Care
-from .catalog import FOREVER, PLATFORMS, money, parse_price, parse_table, platform_label, platform_name, type_name
+from .care import CARE_KINDS, GIVE, SAY, Care
+from .catalog import PLATFORMS, money, parse_price, parse_table, platform_label, platform_name, type_name, web_prices
 from .commands import ADMIN_MENU, USER_MENU, USER_MENU_EN, Commands, menu
-from .links import find_links
-from .opener import identify
+from .deal import DEAL_KINDS, MAX_WORDS, TEST_LINE, Deal, offer_line
 from .payments import Receiver, pay_code, qr_png, usdt_amount
-from .store import CANCEL, DOING, DONE, DRAFT, NEW, REFUND, UNPAID, WAIT, Store
-from .texts import ABOUT, ICON, INTRO, LANGS, T, due, eta, state, t, warranty, warranty_until
+from .stars import Stars, star_text
+from .store import BY_STARS, CANCEL, DOING, DONE, DRAFT, QUOTE, REFUND, REFUNDED, UNPAID, WAIT, Store
+from .tap import answer
+from .texts import ABOUT, ICON, INTRO, LANGS, T, due, state, t, warranty, warranty_until
+from .web import LOGIN_LIFE, Web
 
 log = logging.getLogger(__name__)
 POPULAR = ("facebook", "tiktok", "instagram", "youtube", "maps")
 HOW_GROUPS = {"hold": ("telegram", "discord"), "bar": ("blogger", "wordpress", "website"), "serp": ("serp",)}
-A_TODO, A_ALL, A_PRICE = "🛠 Đơn cần làm", "📋 Tất cả đơn", "💰 Bảng giá"
-CONFIRM = {"got": "Xác nhận đã nhận đủ tiền", "no": "Không làm được, hoàn tiền", "back": "Đã chuyển tiền hoàn cho khách", "done": "Đã xong"}
+A_QUOTE, A_TODO, A_ALL, A_STATS = "💬 Đang trao đổi", "🔧 Đang làm", "📋 Tất cả đơn", "📊 Thống kê"
+ADMIN_KEYS = [[A_QUOTE, A_TODO], [A_ALL, A_STATS]]
+OLD_KEYS = {"💬 Chờ báo giá": A_QUOTE, "🛠 Đơn cần làm": A_TODO, "💰 Bảng giá": A_STATS}  # phím của bản trước còn nằm trên máy admin
+CONFIRM = {
+    "got": "Xác nhận đã nhận đủ tiền",
+    "no": "Không làm được, hoàn tiền",
+    "back": "Đã chuyển tiền hoàn cho khách",
+    "done": "Hoàn thành",
+    "deny": "Không chốt đơn này",
+    "over": "Đã trả lại khoản dư cho khách",
+    "backx": "Đã trả tiền cho khách bằng cách khác",
+}
 PAGE = 8
 
 
@@ -49,16 +63,23 @@ def btn(text, data):
     return InlineKeyboardButton(text, callback_data=data)
 
 
+def is_id(text):
+    """Số trong nút bấm; nút tự chế có thể chứa bất cứ thứ gì."""
+    return text.isascii() and text.isdigit() and len(text) < 12
+
+
 def vn_time(stamp):
     return time.strftime("%H:%M %d/%m/%Y", time.gmtime(stamp + 7 * 3600))
 
 
-class Bot(Commands, Care):
+class Bot(Commands, Care, Deal, Stars):
     def __init__(self, cfg, store: Store, web: httpx.AsyncClient | None = None):
         self.cfg, self.store, self.web = cfg, store, web
-        self.wake, self.receiver, self.sender = asyncio.Event(), None, None
-        self.started = time.time()
-        self.fresh = set()  # các lần bấm nút phải trả lời bằng tin mới, giữ nguyên tin cũ
+        self.wake, self.receiver, self.webapi, self.sender = asyncio.Event(), None, None, None
+        self.started = self.alive = time.time()
+        self.errors, self.conflict, self.deaf = 0, 0.0, 0.0
+        self.written, self.busy, self.locks = {}, {}, {}  # tin đã nhắn trong giờ qua, số tin có link đang chờ, và khoá, theo từng khách
+        self.sent, self.hold, self.star_checked, self.star_told = set(), 0.0, 0.0, set()
 
     # ----- khởi động
 
@@ -66,7 +87,7 @@ class Bot(Commands, Care):
         app = (
             (builder or Application.builder())
             .token(self.cfg.token)
-            .concurrent_updates(16)
+            .concurrent_updates(128)  # khách trả sao phải được trả lời trong 10 giây dù người khác gửi dồn link
             .defaults(Defaults(parse_mode=ParseMode.HTML, link_preview_options=LinkPreviewOptions(is_disabled=True)))
             .post_init(self.start)
             .post_stop(self.stop)
@@ -78,9 +99,13 @@ class Bot(Commands, Care):
         app.add_handler(CommandHandler(["don", "orders"], self.cmd_mine, private))
         app.add_handler(CommandHandler(["ngonngu", "language"], self.cmd_lang, private))
         app.add_handler(CommandHandler("admin", self.cmd_admin, private & admin))
+        app.add_handler(CommandHandler("baogia", self.cmd_quotes, private & admin))
         app.add_handler(CommandHandler("viec", self.cmd_todo, private & admin))
         app.add_handler(CommandHandler("gia", self.cmd_price, private & admin))
+        app.add_handler(CommandHandler("web", self.cmd_web, private & admin))
         self.add_commands(app, private, admin)
+        app.add_handler(PreCheckoutQueryHandler(self.pre_checkout))
+        app.add_handler(MessageHandler(private & filters.SUCCESSFUL_PAYMENT, self.star_payment))
         app.add_handler(
             MessageHandler(private & filters.UpdateType.MESSAGE & (filters.TEXT | filters.CAPTION) & ~filters.COMMAND, self.on_text)
         )
@@ -93,26 +118,31 @@ class Bot(Commands, Care):
     async def start(self, app):
         self.web = self.web or httpx.AsyncClient(timeout=8)
         loop = asyncio.get_running_loop()
-        if self.cfg.bank and self.cfg.auto:
-            self.receiver = Receiver(self.cfg, self.store, lambda: loop.call_soon_threadsafe(self.wake.set))
-        await app.bot.set_my_commands(menu(USER_MENU))
-        await app.bot.set_my_commands(menu(USER_MENU_EN), language_code="en")
-        try:
+        self.receiver = Receiver(self.cfg, self.store, lambda: loop.call_soon_threadsafe(self.wake.set), self.health)
+        self.webapi = Web(self, loop) if self.cfg.web_secret else None
+        try:  # chỉ là danh sách lệnh và lời giới thiệu, không được làm bot dừng
+            await app.bot.set_my_commands(menu(USER_MENU_EN))
+            await app.bot.set_my_commands(menu(USER_MENU), language_code="vi")
+            await app.bot.delete_my_commands(language_code="en")
             for code in ABOUT:
                 await app.bot.set_my_short_description(ABOUT[code], language_code=code or None)
                 await app.bot.set_my_description(INTRO[code], language_code=code or None)
-        except TelegramError as exc:  # chỉ là lời giới thiệu, không được làm bot dừng
+        except TelegramError as exc:
             log.warning("chưa cập nhật được lời giới thiệu: %s", exc)
         for admin in self.cfg.admins:
             try:
                 await app.bot.set_my_commands(menu(ADMIN_MENU + USER_MENU), scope=BotCommandScopeChat(admin))
             except BadRequest:
                 log.warning("admin %s chưa bấm /start với bot", admin)
+            except TelegramError as exc:
+                log.warning("chưa đặt được lệnh cho admin: %s", exc)
         self.sender = asyncio.create_task(self.send_loop())
 
     async def stop(self, app):
         if self.receiver:
             await asyncio.to_thread(self.receiver.stop)
+        if self.webapi:
+            await asyncio.to_thread(self.webapi.stop)
         if self.sender:
             self.sender.cancel()
             await asyncio.gather(self.sender, return_exceptions=True)
@@ -120,15 +150,45 @@ class Bot(Commands, Care):
 
     async def on_error(self, update, ctx):
         log.error("lỗi khi xử lý tin nhắn", exc_info=ctx.error)
+        if isinstance(ctx.error, Conflict):
+            self.conflict = time.time()
+        elif type(ctx.error) not in (NetworkError, TimedOut):  # mạng chập chờn thì bot tự thử lại
+            self.errors += 1
         if isinstance(update, Update) and update.effective_chat:
             try:
                 await ctx.bot.send_message(update.effective_chat.id, t(self.lang(update), "error"))
             except TelegramError:
                 pass
 
+    async def pulse(self):
+        """Mỗi phút hỏi Telegram một lần, để biết bot còn sống thật chứ không chỉ còn chạy."""
+        if time.time() - self.alive < 60:
+            return
+        try:
+            waiting = (await self.app.bot.get_webhook_info()).pending_update_count
+            self.alive = time.time()
+            self.deaf = (self.deaf or self.alive) if waiting else 0.0  # Telegram còn giữ tin mà bot không lấy
+        except TelegramError as exc:
+            log.warning("chưa liên lạc được với Telegram: %s", type(exc).__name__)
+
+    def health(self):
+        """(ổn?, chi tiết) cho nơi canh chừng bot. Được gọi từ luồng của cổng HTTP."""
+        now, trouble = time.time(), ""
+        if now - self.alive > 240:
+            trouble = "telegram"
+        elif now - self.conflict < 110:
+            trouble = "conflict"
+        elif (now - self.started > 60 and not self.app.updater.running) or (self.deaf and now - self.deaf > 240):
+            trouble = "polling"
+        copies = [p.stat().st_mtime for p in Path("backup").glob("*.db")]
+        age = {"backup": int((now - max(copies)) / 3600)} if copies else {}
+        return not trouble, {"result": trouble or "up", "started": int(self.started), "errors": self.errors, **age}
+
     async def gate(self, update, ctx):
         """Chạy trước mọi lệnh: chặn khách bị khoá, và khi đang thử thì chỉ cho admin vào."""
         user = update.effective_user
+        if update.message and update.message.successful_payment:
+            return  # tiền đã trừ thì luôn phải ghi, kể cả khi khách vừa bị chặn
         if user is None or (not self.is_admin(update) and self.store.is_blocked(user.id)):
             raise ApplicationHandlerStop
         if update.callback_query or (update.message and (update.message.text or "").startswith("/")):
@@ -153,38 +213,79 @@ class Bot(Commands, Care):
             self.store.set_lang(user.id, lang, user.full_name, user.username)
         return lang
 
+    async def admin_keys(self, update):
+        keys = ReplyKeyboardMarkup(ADMIN_KEYS, resize_keyboard=True, is_persistent=True)
+        await update.effective_chat.send_message("⚙️ Phím quản trị nằm ở bên dưới.", reply_markup=keys)
+
     async def show_new(self, update, text, buttons=()):
         """Gửi tin mới và giữ nguyên tin cũ, để người dùng còn đọc lại được."""
         await update.effective_chat.send_message(text, reply_markup=InlineKeyboardMarkup(buttons) if buttons else None)
 
     async def show(self, update, text, buttons=(), photo=None):
-        """Gửi màn hình. Bấm nút thì thay màn hình cũ, gõ chữ thì gửi tin mới."""
+        """Gửi màn hình, trả về số tin. Bấm nút thì thay màn hình cũ, gõ chữ thì gửi tin mới."""
         markup, query, chat = InlineKeyboardMarkup(buttons) if buttons else None, update.callback_query, update.effective_chat
-        old = query.message if query and update.update_id not in self.fresh else None
+        old = query.message if query else None
+        if old and self.is_admin(update):
+            self.store.card_off(chat.id, old.message_id)
         if old and not photo and getattr(old, "text", None):
             try:
-                return await query.edit_message_text(text, reply_markup=markup)
+                await query.edit_message_text(text, reply_markup=markup)
+                return old.message_id
             except BadRequest as exc:
                 if "not modified" in str(exc).lower():
-                    return
+                    return old.message_id
         if photo:
-            await chat.send_photo(photo, caption=text, reply_markup=markup)
+            sent = await chat.send_photo(photo, caption=text, reply_markup=markup)
         else:
-            await chat.send_message(text, reply_markup=markup)
+            sent = await chat.send_message(text, reply_markup=markup)
         if old:
+            await self.erase(chat.id, old.message_id)
+        return sent.message_id
+
+    async def erase(self, chat, message):
+        """Xoá một tin của bot; quá 48 giờ Telegram không cho xoá thì gỡ nút, để không ai bấm nhầm thẻ cũ."""
+        try:
+            await self.app.bot.delete_message(chat, message)
+        except TelegramError:
             try:
-                await chat.delete_message(old.message_id)
+                await self.app.bot.edit_message_reply_markup(chat, message)
             except TelegramError:
                 pass
 
-    def name(self, order, lang="vi"):
-        return f"{platform_label(order.platform, lang)} · {type_name(order.platform, order.key, lang) if order.key else '?'}"
+    async def refresh_cards(self, oid):
+        """Việc vừa làm trên web: sửa thẻ của đơn trong khung chat cho khớp."""
+        order = self.store.order(oid)
+        text, buttons = self.card(order)
+        for chat, message in self.store.cards_of(oid):
+            try:
+                await self.app.bot.edit_message_text(text, chat, message, reply_markup=InlineKeyboardMarkup(buttons))
+            except TelegramError as exc:
+                if "not modified" not in str(exc).lower():
+                    log.warning("chưa sửa được thẻ đơn %s: %s", oid, type(exc).__name__)
 
-    def keyboard(self, update, lang):
-        keys = [[t(lang, "send"), t(lang, "mine")], [t(lang, "lang")]]
-        if self.is_admin(update):
-            keys = [[A_TODO, A_ALL], [A_PRICE], *keys]
-        return ReplyKeyboardMarkup(keys, resize_keyboard=True, is_persistent=True)
+    async def cmd_web(self, update, ctx):
+        """Link đăng nhập web admin, dùng một lần."""
+        if not self.cfg.web_secret:
+            return await self.show(update, "Web admin chưa được nối với bot.")
+        url = f"{self.cfg.web_url}/{self.store.login_new(update.effective_user.id, LOGIN_LIFE)}/"
+        text = f"🔐 <b>Đăng nhập web admin</b>\n\nLink dùng một lần, hết hạn sau {LOGIN_LIFE // 60} phút. Đừng gửi link này cho ai."
+        if url.startswith("https://"):
+            return await self.show(update, text, [[InlineKeyboardButton("🖥 Mở web admin", url=url)]])
+        await self.show(update, f"{text}\n\n<code>{url}</code>")  # chạy thử trên máy: Telegram không nhận nút tới localhost
+
+    async def new_card(self, chat, oid, message):
+        """Mỗi đơn chỉ còn một thẻ trong khung chat của admin."""
+        old = self.store.card_set(chat, oid, message)
+        if old:
+            await self.erase(chat, old)
+
+    def name(self, order, lang="vi"):
+        if order.platform not in PLATFORMS:
+            return t(lang, "other")
+        return platform_label(order.platform, lang) + (" · " + type_name(order.platform, order.key, lang) if order.key else "")
+
+    def short_link(self, order):
+        return escape(order.link if len(order.link) <= 160 else order.link[:160] + "…")
 
     # ----- khách: lệnh và menu
 
@@ -192,8 +293,7 @@ class Bot(Commands, Care):
         ctx.user_data.clear()
         lang = self.lang(update)
         if self.is_admin(update):
-            keys = ReplyKeyboardMarkup([[A_TODO, A_ALL], [A_PRICE]], resize_keyboard=True, is_persistent=True)
-            await update.effective_chat.send_message("⚙️ Phím quản trị nằm ở bên dưới.", reply_markup=keys)
+            await self.admin_keys(update)
         await self.home(update, ctx, lang)
 
     async def ask_lang(self, update):
@@ -203,11 +303,17 @@ class Bot(Commands, Care):
         await self.ask_lang(update)
 
     async def cmd_help(self, update, ctx):
-        await self.say(update, self.lang(update), "text_only" if ctx.user_data.get("typing") else "no_link")
+        lang, sent = self.lang(update), update.message
+        if sent.photo and not ctx.user_data.get("typing"):
+            if sent.media_group_id and ctx.user_data.get("album") == sent.media_group_id:  # cả album chỉ trả lời một lần
+                return
+            ctx.user_data["album"] = sent.media_group_id
+            return await self.show(update, t(lang, "no_photo"), [[btn(t(lang, "how_btn"), "how"), btn(t(lang, "human_btn"), "f")]])
+        await self.say(update, lang, "text_only" if ctx.user_data.get("typing") else "no_link")
 
     async def say(self, update, lang, key, **values):
         """Câu báo ngắn, luôn kèm lối về trang chính và lối hỏi admin."""
-        first = [[btn(t(lang, "how_btn"), "how")]] if key in ("no_link", "general", "short") else []
+        first = [[btn(t(lang, "how_btn"), "how")]] if key in ("no_link", "general") else []
         await self.show(update, t(lang, key, **values), [*first, [btn(t(lang, "human_btn"), "f"), btn(t(lang, "home_btn"), "h")]])
 
     def contact(self, lang):
@@ -219,36 +325,29 @@ class Bot(Commands, Care):
 
     async def home(self, update, ctx, lang):
         """Màn hình đầu: khách mới thấy lời chào, khách có đơn đang mở thấy đơn của mình."""
-        ctx.user_data.pop("chosen", None)
         ctx.user_data.pop("typing", None)
-        open_ = {p for p, _ in self.store.prices()}
         name = escape(update.effective_user.first_name or "")
         other = "en" if lang == "vi" else "vi"
         foot = [btn(t(lang, "how_btn"), "how"), btn("🌐 " + LANGS[other], "l:" + other)]
         orders = self.store.open_of(update.effective_user.id)
         if orders:
-            shown = [[btn(self.line(o, lang), f"{'m' if o.state == WAIT and not o.claimed else 'o'}:{o.id}")] for o in orders[:3]]
-            row = [btn(t(lang, "mine"), "ol:0")] + ([btn(t(lang, "all_btn"), "all")] if open_ else [])
+            shown = [[btn(self.line(o, lang), f"o:{o.id}")] for o in orders[:3]]
+            row = [btn(t(lang, "mine"), "ol:0"), btn(t(lang, "all_btn"), "all")]
             return await self.show(update, t(lang, "home_back", name=name, n=len(orders)), [*shown, row, foot])
-        if not open_:
-            return await self.show(update, t(lang, "closed"), [foot])
-        first = [p for p in POPULAR if p in open_] or [p for p in PLATFORMS if p in open_][:6]
-        buttons = [btn(platform_label(p, lang), "p:" + p) for p in first]
-        if len(open_) > len(first):
-            buttons.append(btn(t(lang, "more_btn", n=len(open_) - len(first)), "all"))
+        buttons = [btn(platform_label(p, lang), "how:" + p) for p in POPULAR]
+        buttons.append(btn(t(lang, "more_btn", n=len(PLATFORMS) - len(POPULAR)), "all"))
         await self.show(update, t(lang, "home", name=name), [*rows(buttons, 2), foot])
 
     async def all_platforms(self, update, lang):
-        open_ = {p for p, _ in self.store.prices()}
-        buttons = [btn(platform_label(p, lang), "p:" + p) for p in PLATFORMS if p in open_]
-        await self.show(update, t(lang, "all" if buttons else "closed"), [*rows(buttons, 2), [btn(t(lang, "back"), "h")]])
+        buttons = [btn(platform_label(p, lang), f"how:{p}:all") for p in PLATFORMS]
+        await self.show(update, t(lang, "all"), [*rows(buttons, 2), [btn(t(lang, "back"), "h")]])
 
-    async def how_to(self, update, lang, platform=""):
+    async def how_to(self, update, lang, platform="", back="h"):
         """Cách lấy link, riêng cho từng nền tảng nếu khách đã chọn."""
         title = platform_name(platform, lang) if platform in PLATFORMS else ""
         way = next((k for k, group in HOW_GROUPS.items() if platform in group), "share" if title else "any")
         text = t(lang, "how", name=" " + title if title else "", way=t(lang, "how_" + way))
-        await self.show(update, text, [[btn(t(lang, "back"), "p:" + platform if title else "h")]])
+        await self.show(update, text, [[btn(t(lang, "back"), "all" if back == "all" else "h")]])
 
     async def cmd_mine(self, update, ctx, page=0):
         lang = self.lang(update)
@@ -279,12 +378,21 @@ class Bot(Commands, Care):
             if text in names:
                 ctx.user_data.pop("typing", None)
                 return await (action(update, ctx, lang) if action == self.home else action(update, ctx))
+        if self.is_admin(update):
+            if text in OLD_KEYS:
+                text = OLD_KEYS[text]
+                await self.admin_keys(update)
+            on = update.message.reply_to_message  # trả lời thẳng vào thẻ đơn là nhắn cho khách của đơn đó
+            oid = self.store.card_order(update.effective_chat.id, on.message_id) if on else None
+            if oid:
+                ctx.user_data.pop("typing", None)
+                return await self.reply_to(update, oid, text[:MAX_WORDS])
         if ctx.user_data.get("typing") == "feedback":
             return await self.send_feedback(update, ctx, text)
         if await self.care_text(update, ctx, text, lang):
             return
         if self.is_admin(update):
-            admin = {A_TODO: self.cmd_todo, A_ALL: self.admin_all, A_PRICE: self.cmd_price}.get(text)
+            admin = {A_QUOTE: self.cmd_quotes, A_TODO: self.cmd_todo, A_ALL: self.admin_all, A_STATS: self.cmd_stats}.get(text)
             if admin:
                 ctx.user_data.pop("typing", None)
                 return await admin(update, ctx)
@@ -294,74 +402,21 @@ class Bot(Commands, Care):
                 return await self.admin_order(update, int(text[1:]))
         await self.on_link(update, ctx, text, lang)
 
-    async def on_link(self, update, ctx, text, lang):
-        uid, found_links = update.effective_user.id, find_links(text)
-        if not found_links:
-            order = self.store.refund_to(uid, text) if len(text) >= 6 else None
-            self.wake.set()
-            return await (self.say(update, lang, "refund_saved", id=order.id) if order else self.say(update, lang, "no_link"))
-        if len(found_links) > 1:
-            ctx.user_data["links"] = found_links[:8]
-            names = [re.sub(r"^https?://(www\.)?", "", x, flags=re.I) for x in found_links[:8]]
-            buttons = [[btn(n if len(n) <= 60 else n[:59] + "…", f"u:{i}")] for i, n in enumerate(names)]
-            return await self.show(update, t(lang, "one", n=len(found_links)), [*buttons, [btn(t(lang, "home_btn"), "h")]])
-        await update.effective_chat.send_action("typing")
-        found = await identify(text, self.web)
-        if not found:
-            return await self.say(update, lang, "no_link")
-        if found.bad:
-            return await self.say(update, lang, "general" if found.bad == "general" else "unpriced")
-        if not found.platform:
-            return await self.say(update, lang, "short")
-        prices = self.store.prices()
-        # Bỏ dạng chưa có giá; còn lại dạng nào khách chỉ được chọn trong các dạng hợp với link.
-        found.may = [k for k in found.may if (found.platform, k) in prices]
-        if not found.may:
-            return await self.say(update, lang, "unpriced")
-        order, existed = self.store.add(uid, found)
-        if not order:
-            return await self.say(update, lang, "many")
-        if existed:
-            return await self.pay(update, order, lang, note=t(lang, "exists"))
-        chosen, note = ctx.user_data.pop("chosen", None), ""
-        fits = chosen and chosen[0] == order.platform and chosen[1] in order.may
-        if len(order.may) > 1 and not fits:
-            return await self.pick_type(update, order, lang)
-        key = chosen[1] if fits else order.may[0]
-        if chosen and not fits:
-            note = t(
-                lang,
-                "differs",
-                real=f"{platform_name(order.platform, lang)} · {type_name(order.platform, key, lang)}",
-                chosen=f"{platform_name(chosen[0], lang)} · {type_name(*chosen, lang)}",
-                price=money(prices[order.platform, key][0]),
-            )
-        order = self.store.pick(order.id, uid, key)
-        await (self.pay(update, order, lang, note=note) if order else self.show(update, t(lang, "error")))
-
-    async def pick_type(self, update, order, lang):
-        prices = self.store.prices()
-        await self.show(
-            update,
-            t(lang, "which", platform=platform_name(order.platform, lang)) + "\n\n🔗 " + escape(order.link[:300]),
-            [
-                [btn(f"{type_name(order.platform, k, lang)} · {money(prices[order.platform, k][0])}", f"k:{order.id}:{k}")]
-                for k in order.may
-                if (order.platform, k) in prices
-            ]
-            + [[btn(t(lang, "home_btn"), "h")]],
-        )
-
     async def pay(self, update, order, lang, how="", note=""):
-        """Mở một đơn ở đúng bước của nó: chọn dạng, xem lại, trả tiền, hoặc theo dõi."""
+        """Mở một đơn ở đúng bước của nó: trao đổi, giá đã chốt, trả tiền, hoặc theo dõi."""
         note = note + "\n\n" if note else ""
-        if order.state == DRAFT:
-            return await self.pick_type(update, order, lang)
+        if order.state == QUOTE:
+            return await self.quoting(update, order, lang, note)
         if order.state not in UNPAID or order.claimed:
             return await self.follow(update, order, lang, note)
-        if how or order.paid:
+        if how in self.ways():
             return await self.pay_screen(update, order, lang, how, note)
-        await self.review(update, order, lang, note)
+        text, buttons = self.offer(order, lang)
+        await self.show(update, note + text, buttons)
+
+    def ways(self):
+        cfg = self.cfg
+        return [w for w, on in (("bank", cfg.bank), ("stars", cfg.stars_rate), ("usdt", cfg.usdt)) if on]
 
     def about(self, order, lang):
         """Phần đầu của một đơn: số đơn, dạng, link, giá."""
@@ -372,24 +427,34 @@ class Bot(Commands, Care):
             id=order.id,
             name=self.name(order, lang),
             link=escape(link) or t(lang, "wiped"),
-            price=money(order.amount),
-        )
+        ) + (t(lang, "price", price=money(order.amount)) if order.amount else "")
 
-    async def review(self, update, order, lang, note=""):
-        """Khách xem lại link, dạng và giá trước khi trả tiền."""
-        text = note + self.about(order, lang)
-        text += (t(lang, "eta", eta=escape(eta(lang, order.eta))) if order.eta else "") + warranty(lang, order.days) + t(lang, "promise")
-        buttons = [[btn(t(lang, "right_btn"), f"m:{order.id}:")]]
-        if len(order.may) > 1:
-            buttons.append([btn(t(lang, "retype_btn"), f"r:{order.id}")])
-        buttons.append([btn(t(lang, "other_btn"), f"n:{order.id}"), btn(t(lang, "ask_first_btn"), f"q:{order.id}")])
-        await self.show(update, text, [*buttons, [btn(t(lang, "policy_btn"), f"po:{order.id}"), btn(t(lang, "home_btn"), "h")]])
+    @staticmethod
+    def fake_money(order):
+        return [btn("🧪 Giả lập tiền vào đủ", f"T:{order.id}:{order.left}")]
+
+    def payout(self, order, lang):
+        """Cách khách nhận lại tiền: sao tự về tài khoản, còn lại cần nơi nhận."""
+        return t(lang, "payout_stars" if order.refund_to == BY_STARS else "payout_bank")
+
+    def refund_button(self, order, lang):
+        """Khách nhắn thẳng tài khoản admin, câu nhắn có sẵn số đơn và số tiền."""
+        if order.refund_to == BY_STARS or not self.cfg.support:
+            return self.ask_button(order, lang)
+        words = quote(t(lang, "refund_words", id=order.id, paid=money(order.owed)))
+        return InlineKeyboardButton(t(lang, "refund_btn"), url=f"https://t.me/{self.cfg.support.lstrip('@')}?text={words}")
+
+    def refund_detail(self, order):
+        rows_ = self.store.stars_of(order.id)
+        rest = max(0, order.owed - sum(r["amount"] for r in rows_))
+        if not rows_:
+            return f"Số tiền đã hoàn: <b>{money(order.owed)}</b>"
+        text = f"Bot trả ngay <b>{star_text(sum(r['stars'] for r in rows_))} sao</b> về tài khoản Telegram của khách."
+        return text + (f"\nPhần còn lại <b>{money(rest)}</b> bạn phải tự chuyển trước khi bấm Đúng." if rest else "")
 
     async def pay_screen(self, update, order, lang, how, note=""):
         """Chỉ có số tiền và nơi chuyển."""
         cfg, buttons, photo = self.cfg, [], None
-        ways = [w for w, on in (("bank", cfg.bank), ("usdt", cfg.usdt)) if on]
-        how = how if how in ways else next(iter(ways), "")
         text = note + t(lang, "pay_head", id=order.id, name=self.name(order, lang), left=money(order.left))
         if order.paid:
             text += t(lang, "paid_part", paid=money(order.paid), price=money(order.amount))
@@ -417,29 +482,35 @@ class Bot(Commands, Care):
         if how == "usdt" or (how == "bank" and not cfg.auto):
             buttons.append([btn(t(lang, "claim_btn"), f"c:{order.id}:{how}:{order.left}")])
         if cfg.test:
-            text = "🧪 <b>CHẾ ĐỘ THỬ, KHÔNG CHUYỂN TIỀN</b>\n\n" + text
-            buttons.append([btn("🧪 Giả lập tiền vào đủ", f"T:{order.id}:{order.left}")])
-        buttons += [[btn(t(lang, w + "_btn"), f"m:{order.id}:{w}")] for w in ways if w != how]
-        if order.paid:
-            buttons.append([btn(t(lang, "stop_btn"), f"x:{order.id}")])
-        back = btn(t(lang, "home_btn"), "h") if order.paid else btn(t(lang, "back"), f"o:{order.id}")
-        await self.show(update, text, [*buttons, [self.ask_button(order, lang), back]], photo)
+            text = TEST_LINE + text
+            buttons.append(self.fake_money(order))
+        back = btn(t(lang, "other_way_btn" if len(self.ways()) > 1 else "back"), f"o:{order.id}")
+        await self.show(update, text, [*buttons, [btn(t(lang, "talk_btn"), f"q:{order.id}"), back]], photo)
+
+    def work_start(self, order):
+        """Lúc nhận đủ tiền; đơn làm lại theo bảo hành thì là lúc bắt đầu làm lại. 0 nếu không phải đơn đang làm."""
+        start = 0
+        for e in self.store.events(order.id, ("new", "doing", "done"), 50) if order.state == DOING else ():
+            start = 0 if e["kind"] == "done" else start or e["at"]
+        return start
+
+    def deadline(self, order):
+        """Hạn làm xong, None nếu không có."""
+        start = self.work_start(order)
+        return due(order.eta, start) if start else None
 
     def due_line(self, order, lang):
         """Ngày dự kiến xong, tính từ lúc nhận đủ tiền."""
-        if order.state not in (NEW, DOING):
-            return ""
-        start = self.store.events(order.id, ("new",), 1)
-        end = due(order.eta, start[0]["at"]) if start else None
+        end = self.deadline(order)
         if not end:
             return ""
         return t(lang, "due", day=time.strftime("%d/%m", time.gmtime(end + 7 * 3600))) if end > time.time() else t(lang, "overdue")
 
     async def follow(self, update, order, lang, note=""):
         """Theo dõi đơn đã trả tiền hoặc đã đóng."""
-        marks = {NEW: ("✅", "▫️", "▫️"), DOING: ("✅", "🔧", "▫️"), DONE: ("✅", "✅", "✅")}.get(order.state)
+        marks = {DOING: ("✅", "🔧", "▫️"), DONE: ("✅", "✅", "✅")}.get(order.state)
         text = note + self.about(order, lang)
-        if order.state != CANCEL:
+        if order.state != CANCEL and order.amount:
             text += warranty_until(lang, order) if order.state == DONE else warranty(lang, order.days)
         text += t(lang, "steps", a=marks[0], b=marks[1], c=marks[2]) if marks else ""
         text += t(lang, "state", state=self.state(order, lang)) + self.due_line(order, lang) + self.timeline(order, lang)
@@ -447,12 +518,14 @@ class Bot(Commands, Care):
             text += t(lang, "will_tell")
         if order.state == REFUND and not order.refund_to:
             text += t(lang, "send_payout")
+        elif order.state == REFUND and order.refund_to == BY_STARS:
+            text += t(lang, "stars_coming")
         buttons = []
         if self.store.can_again(order):
             sure = self.store.confirmed(order.id)
             again = btn(t(lang, "back_again_btn" if sure else "again_btn"), f"g:{order.id}")
             buttons.append([again] if sure else [btn(t(lang, "gone_btn"), f"y:{order.id}"), again])
-        buttons.append([self.ask_button(order, lang)])
+        buttons.append([self.refund_button(order, lang) if order.state == REFUND else self.ask_button(order, lang)])
         await self.show(update, text, [*buttons, [btn(t(lang, "mine"), "ol:0"), btn(t(lang, "home_btn"), "h")]])
 
     # ----- mọi nút bấm
@@ -461,145 +534,96 @@ class Bot(Commands, Care):
         query, uid = update.callback_query, update.effective_user.id
         lang, (act, *arg) = self.lang(update), (query.data or "").split(":")
         if query.message is None or query.message.chat.type != "private":
-            return await query.answer()
+            return await answer(query)
         if act == "A":
             if not self.is_admin(update):
-                return await query.answer()
+                return await answer(query)
             return await self.on_admin(update, ctx, *arg)
 
         async def stale():
-            await query.answer(t(lang, "old"), show_alert=True)
+            await answer(query, t(lang, "old"), show_alert=True)
 
-        if act == "l" and arg[0] in LANGS:
-            await query.answer()
+        if act == "l" and arg and arg[0] in LANGS:
+            await answer(query)
             self.store.set_lang(uid, arg[0], update.effective_user.full_name, update.effective_user.username)
             return await self.home(update, ctx, arg[0])
-        if act in ("h", "p", "t"):
-            await query.answer()
-            return await self.browse(update, ctx, lang, act, arg)
-        if act == "ol" and arg and arg[0].isdigit():
-            await query.answer()
+        if act == "h":
+            await answer(query)
+            return await self.home(update, ctx, lang)
+        if act == "ol" and arg and is_id(arg[0]):
+            await answer(query)
             return await self.cmd_mine(update, ctx, int(arg[0]))
         if act in ("all", "how"):
-            await query.answer()
-            return await (self.all_platforms(update, lang) if act == "all" else self.how_to(update, lang, *arg[:1]))
+            await answer(query)
+            return await (self.all_platforms(update, lang) if act == "all" else self.how_to(update, lang, *arg[:2]))
         if act == "f":
-            await query.answer()
+            await answer(query)
             ctx.user_data["typing"] = "feedback"
             return await self.show_new(update, t(lang, "human_ask"), [[btn(t(lang, "back"), "h")]])
-        if act == "u":
-            links = ctx.user_data.get("links", [])
-            if not arg or not arg[0].isdigit() or int(arg[0]) >= len(links):
-                return await stale()
-            await query.answer()
-            self.fresh.add(update.update_id)
-            try:
-                return await self.on_link(update, ctx, links[int(arg[0])], lang)
-            finally:
-                self.fresh.discard(update.update_id)
         if act == "po":
-            await query.answer()
+            await answer(query)
             return await self.cmd_policy(update, ctx, *arg[:1])
         if act == "w":
-            await query.answer()
+            await answer(query)
             return await self.wipe(update, lang, bool(arg))
         if act == "mu" and arg:
             return await self.mute(update, lang, arg[0] == "1")
-        order = self.store.order(int(arg[0]), uid) if arg and arg[0].isdigit() else None
-        if not order:
+        if act == "to" and arg and is_id(arg[0]):
+            return None if await self.words_to(update, ctx, lang, int(arg[0])) else await stale()
+        order = self.store.order(int(arg[0]), uid) if arg and is_id(arg[0]) else None
+        if not order or order.state == DRAFT:
             return await stale()
         if act in ("q", "g", "s", "y"):
             return None if await self.care_button(update, ctx, lang, act, arg, order) else await stale()
-        if act == "k":
-            new = self.store.pick(order.id, uid, arg[1])
-            if not new:
-                return await stale()
-            await query.answer()
-            return await self.pay(update, new, lang)
-        if act == "r":
-            if order.state not in (DRAFT, WAIT) or order.paid or order.claimed:
-                return await stale()
-            await query.answer()
-            return await self.pick_type(update, order, lang)
         if act in ("o", "m"):
-            await query.answer()
-            return await self.pay(update, order, lang, how=(arg[1] if len(arg) > 1 else "") or "any" if act == "m" else "")
+            await answer(query)
+            if act == "m" and arg[1:] == ["stars"] and self.cfg.stars_rate and order.state in UNPAID and not order.claimed:
+                return await self.send_invoice(update, order, lang)
+            return await self.pay(update, order, lang, how=(arg[1] if len(arg) > 1 else "") if act == "m" else "")
         if act == "c":  # số tiền trên màn hình phải còn đúng
-            new = self.store.claim(order.id, uid, arg[1]) if str(order.left) == arg[2] else None
+            new = self.store.claim(order.id, uid, arg[1]) if arg[2:] == [str(order.left)] else None
             if not new:
                 return await stale()
-            await query.answer()
+            await answer(query)
             self.wake.set()
             buttons = [[btn(t(lang, "view_btn"), f"o:{order.id}"), self.ask_button(order, lang)]]
             return await self.show(update, t(lang, "waiting", id=order.id), buttons)
         if act == "T" and self.cfg.test:
-            ok = str(order.left) == arg[1] and self.store.confirm_money(order.id, order.left, uid)
+            ok = str(order.left) == arg[1] and self.store.confirm_money(order.id, order.left, 0)
             if not ok:
                 return await stale()
-            await query.answer()
+            await answer(query)
             self.wake.set()
             return await self.pay(update, self.store.order(order.id), lang)
-        if act == "n":  # sai link: bỏ đơn này, chờ link khác
-            if not self.store.drop(order.id, uid):
+        if act == "d" and order.state == WAIT and not order.paid and not order.claimed:
+            await answer(query)
+            return await self.ask_drop(update, order, lang)
+        if act in ("d", "dy"):
+            if act == "dy" and arg[1:] != [str(order.v)]:  # giá vừa đổi sau khi hỏi
                 return await stale()
-            await query.answer()
-            return await self.show(update, t(lang, "other_link"), [[btn(t(lang, "how_btn"), "how"), btn(t(lang, "home_btn"), "h")]])
-        if act == "d":
             new = self.store.drop(order.id, uid)
             if not new:
                 return await stale()
-            await query.answer()
+            await answer(query)
+            self.wake.set()
             return await self.pay(update, new, lang)
         if act == "x":
             if order.state not in UNPAID or not order.paid:
                 return await stale()
-            await query.answer()
+            await answer(query)
             return await self.show(
                 update,
-                t(lang, "sure_stop", id=order.id, paid=money(order.paid)),
+                t(lang, "sure_stop", id=order.id, paid=money(order.owed)),
                 [[btn(t(lang, "yes_stop"), f"xx:{order.id}")], [btn(t(lang, "back"), f"o:{order.id}")]],
             )
         if act == "xx":
             new = self.store.cancel(order.id, uid)
             if not new:
                 return await stale()
-            await query.answer()
+            await answer(query)
             self.wake.set()
             return await self.pay(update, new, lang)
         await stale()
-
-    async def browse(self, update, ctx, lang, act, arg):
-        prices = self.store.prices()
-        ctx.user_data.pop("typing", None)
-        if act == "t" and tuple(arg) in prices:
-            platform, key = arg
-            ctx.user_data["chosen"] = (platform, key)
-            amount, time_, days = prices[platform, key]
-            return await self.show(
-                update,
-                t(
-                    lang,
-                    "ask_link",
-                    name=f"{platform_label(platform, lang)} · {type_name(platform, key, lang)}",
-                    price=money(amount),
-                    eta=(t(lang, "eta", eta=escape(eta(lang, time_))) if time_ else "") + warranty(lang, days),
-                ),
-                [[btn(t(lang, "back"), "p:" + platform)]],
-            )
-        ctx.user_data.pop("chosen", None)
-        if act != "h" and arg and any(p == arg[0] for p, _ in prices):
-            platform = arg[0]
-            buttons = [
-                [btn(f"{type_name(platform, k, lang)} · {money(prices[platform, k][0])}", f"t:{platform}:{k}")]
-                for k, *_ in PLATFORMS[platform][1]
-                if (platform, k) in prices
-            ]
-            return await self.show(
-                update,
-                t(lang, "choose", platform=platform_label(platform, lang)),
-                [*buttons, [btn(t(lang, "how_btn"), "how:" + platform), btn(t(lang, "back"), "h")]],
-            )
-        await self.home(update, ctx, lang)
 
     # ----- admin
 
@@ -607,14 +631,18 @@ class Bot(Commands, Care):
         s = self.store.stats()
         await self.show(
             update,
-            f"⚙️ <b>Quản trị</b>{' · 🧪 chế độ thử' if self.cfg.test else ''}\n\n🛠 Cần làm: <b>{s['todo']}</b> đơn\n💰 Hôm nay: <b>{money(s['today'])}</b>\n"
+            f"⚙️ <b>Quản trị</b>{' · 🧪 chế độ thử' if self.cfg.test else ''}\n\n{A_QUOTE}: <b>{s['quote']}</b> đơn\n{A_TODO}: <b>{s['todo']}</b> đơn\n💰 Hôm nay: <b>{money(s['today'])}</b>\n"
             f"👥 Khách: {s['users']}\n\nGõ <code>#số đơn</code> để mở nhanh một đơn.",
             [
-                [btn(f"🛠 Đơn cần làm ({s['todo']})", "A:list:todo:0"), btn(A_ALL, "A:list:all:0")],
-                [btn(A_PRICE, "A:prices"), btn("📊 Thống kê", "A:stats")],
-                [btn("❔ Danh sách lệnh", "A:help"), btn("🔄 Làm mới", "A:home")],
+                [btn(f"{A_QUOTE} ({s['quote']})", "A:list:quote:0"), btn(f"{A_TODO} ({s['todo']})", "A:list:todo:0")],
+                [btn(A_ALL, "A:list:all:0"), btn(A_STATS, "A:stats:month")],
+                [btn("💰 Giá gợi ý", "A:prices"), btn("❔ Danh sách lệnh", "A:help")],
+                [btn("🔄 Làm mới", "A:home"), *([btn("🖥 Mở web admin", "A:web")] if self.cfg.web_secret else [])],
             ],
         )
+
+    async def cmd_quotes(self, update, ctx):
+        await self.admin_list(update, "quote")
 
     async def cmd_todo(self, update, ctx):
         await self.admin_list(update, "todo")
@@ -623,100 +651,156 @@ class Bot(Commands, Care):
         await self.admin_list(update, "all")
 
     async def admin_list(self, update, kind, page=0):
-        orders = (self.store.todo if kind == "todo" else self.store.recent)(PAGE + 1, page * PAGE)
-        title = "🛠 <b>Đơn cần làm</b>, cũ nhất ở trên" if kind == "todo" else "📋 <b>Tất cả đơn</b>, mới nhất ở trên"
+        load, title = {
+            "quote": (self.store.quotes, "💬 <b>Đang trao đổi</b>, khách chờ lâu nhất ở trên"),
+            "todo": (self.store.todo, "🔧 <b>Đang làm</b>, cũ nhất ở trên"),
+        }.get(kind, (self.store.recent, "📋 <b>Tất cả đơn</b>, mới nhất ở trên"))
+        orders = load(PAGE + 1, page * PAGE)
         await self.show(
             update,
             title if orders else title + "\n\nKhông có đơn nào.",
-            [[btn(self.line(o), f"A:v:{o.id}")] for o in orders[:PAGE]]
+            [[btn(self.line(o) + self.short_due(o), f"A:v:{o.id}")] for o in orders[:PAGE]]
             + self.pages("A:list:" + kind, page, len(orders) > PAGE)
             + [[btn("⚙️ Quản trị", "A:home")]],
         )
 
-    def card(self, order, title=""):
+    def short_due(self, order):
+        end = self.deadline(order)
+        return time.strftime(" · hạn %d/%m", time.gmtime(end + 7 * 3600)) if end else ""
+
+    def who(self, order):
         user = self.store.user(order.user_id)
-        who = f'<a href="tg://user?id={order.user_id}">{escape(user["name"][:60] or "Khách")}</a>' + (
-            f" @{escape(user['username'])}" if user["username"] else ""
-        )
+        name = f'<a href="tg://user?id={order.user_id}">{escape(user["name"][:60] or "Khách")}</a>'
+        # Khách không đặt username thì hiện ID, để còn dùng được /admin_block.
+        name += f" @{escape(user['username'])}" if user["username"] else f" · <code>{order.user_id}</code>"
+        return name + ("" if user["lang"] == "vi" else "\n🌐 Khách dùng tiếng Anh")
+
+    def card_money(self, order):
+        """Dòng tiền và dòng hẹn của thẻ đơn."""
+        paid = "đã trả đủ" if not order.left else f"đã trả {money(order.paid)}, còn thiếu {money(order.left)}" if order.paid else "chưa trả"
+        lines = [f"💰 {money(order.amount)}, {paid}"]
+        end, terms = self.deadline(order), []
+        if end:
+            terms.append(("⏱ Xong trước " if end > time.time() else "⚠️ Trễ hẹn từ ") + time.strftime("%d/%m", time.gmtime(end + 7 * 3600)))
+        elif order.eta and order.state in UNPAID:
+            terms.append(f"⏱ {escape(order.eta)}")
+        if order.days and order.state != CANCEL:
+            terms.append((warranty_until("vi", order) or warranty("vi", order.days)).strip())
+        return lines + ([" · ".join(terms)] if terms else [])
+
+    def card(self, order, title=""):
+        """Thẻ đơn của admin: chỉ những gì cần cho bước đang đứng, và một việc chính ở nút trên cùng."""
+        i, v = order.id, order.v
+        icon, name = self.state(order).split(" ", 1)
         lines = [f"<b>{title}</b>\n"] if title else []
         lines += [
-            f"🧾 <b>Đơn #{order.id}</b> · {self.state(order)}\n",
+            f"{icon} <b>Đơn #{i} · {name}</b>\n",
             self.name(order),
             f"🔗 {escape(order.link) or '(đã xoá theo thời hạn lưu, hỏi khách nếu cần)'}",
-            f"👤 {who} · <code>{order.user_id}</code>",
-            f"💰 Giá: {money(order.amount)} · Đã trả: {money(order.paid)}",
-            f"🕐 {vn_time(order.created)}",
+            f"👤 {self.who(order)}",
         ]
-        if order.days and order.state != CANCEL:
-            lines.append((warranty_until("vi", order) or warranty("vi", order.days)).strip())
-        if order.paid > order.amount:
-            lines.append(f"⚠️ Khách trả dư {money(order.paid - order.amount)}.")
-        if not order.sure:
-            lines.append(f"⚠️ Bot chưa chắc dạng này{': ' + escape(order.note) if order.note else ''}. Kiểm tra link trước khi nhận.")
+        if order.state == QUOTE and not order.sure:
+            lines.append(f"⚠️ {escape(order.note[:1].upper() + order.note[1:]) or 'Bot chưa chắc dạng này'}, mở link xem trước.")
+        if order.state == QUOTE:
+            refs = web_prices(order.platform, order.may)
+            if len(refs) == 1 == len(order.may):
+                lines.append(f"📌 Tham khảo trên web: {refs[0][1]}")
+            elif refs:
+                lines.append("📌 Tham khảo trên web:\n" + "\n".join(f"• {name}: {price}" for name, price in refs))
+        if order.amount:
+            lines += self.card_money(order)
+        if order.over:
+            lines.append(f"⚠️ Cần trả lại khách {money(order.over)} {'vào sau khi đã hoàn' if order.state == REFUNDED else 'trả dư'}.")
         if order.claimed and order.state in UNPAID:
             if order.claimed == "usdt" and self.cfg.usdt:
                 lines.append(
-                    f"Khách báo đã chuyển <b>{usdt_amount(order.left, self.cfg.usdt_rate, order.id)} USDT</b> ({escape(self.cfg.usdt_network)})."
+                    f"Khách báo đã chuyển <b>{usdt_amount(order.left, self.cfg.usdt_rate, i)} USDT</b> ({escape(self.cfg.usdt_network)})."
                 )
             else:
-                lines.append(f"Khách báo đã chuyển khoản <b>{money(order.left)}</b>, nội dung <code>{pay_code(order.id)}</code>.")
+                lines.append(f"Khách báo đã chuyển khoản <b>{money(order.left)}</b>, nội dung <code>{pay_code(i)}</code>.")
         if order.state == REFUND:
             lines.append(
-                f"Cần hoàn: <b>{money(order.paid)}</b>\nNơi nhận: {escape(order.refund_to) if order.refund_to else 'khách chưa gửi'}"
+                f"Cần hoàn: <b>{money(order.owed)}</b>"
+                + ("" if order.refund_to == BY_STARS else "\nKhách được mời nhắn thẳng bạn để nhận tiền. Trả xong thì bấm nút bên dưới.")
             )
+        stars = sum(r["stars"] for r in self.store.stars_of(i))
+        if stars:
+            lines.append(f"⭐ Trả bằng {star_text(stars)} sao")
         lines += self.talk(order)
-        i = order.id
-        if order.state in UNPAID:
-            buttons = [[btn("✅ Đã nhận đủ tiền", f"A:ask:got:{i}:{order.left}")]] + (
-                [[btn("❌ Chưa thấy tiền", f"A:unseen:{i}")]] if order.claimed else []
-            )
-        elif order.state in (NEW, DOING):
-            buttons = [
-                [btn("✅ Nhận đơn", f"A:take:{i}") if order.state == NEW else btn("🎉 Xong", f"A:ask:done:{i}")],
-                [btn("🔔 Báo tiến độ", f"A:up:{i}")],
-                [btn("✏️ Sai dạng", f"A:wrong:{i}"), btn("🚫 Không làm được", f"A:ask:no:{i}")],
-            ]
-        elif order.state == DONE:
-            buttons = [[btn("🔧 Làm lại", f"A:redo:{i}")]] if order.link else []
+        say, deny = btn("↩️ Nhắn khách", f"A:reply:{i}"), btn("✖️ Không chốt", f"A:ask:deny:{i}:{v}")
+        talking, doing = btn("‹ Đang trao đổi", "A:list:quote:0"), btn("‹ Đang làm", "A:list:todo:0")
+        got = btn("✅ Đã nhận đủ tiền", f"A:ask:got:{i}:{order.left}")
+        if order.state == QUOTE:
+            buttons = [[btn("🤝 Chốt giá", f"A:price:{i}:{v}")], [btn("↩️ Trả lời", f"A:reply:{i}"), deny], [talking]]
+        elif order.state in UNPAID and order.claimed:
+            buttons = [[got], [btn("❌ Chưa thấy tiền", f"A:unseen:{i}"), say], [doing]]
+        elif order.state in UNPAID and order.paid:
+            buttons = [[got], [say, doing]]
+        elif order.state in UNPAID:
+            buttons = [[got], [say, btn("✏️ Chốt lại giá", f"A:price:{i}:{v}")], [deny, talking]]
+        elif order.state == DOING:
+            buttons = [[btn("✅ Hoàn thành", f"A:ask:done:{i}"), btn("❌ Không làm được", f"A:ask:no:{i}")], [say, doing]]
         else:
-            buttons = [[btn("💸 Đã hoàn tiền", f"A:ask:back:{i}")]] if order.state == REFUND else []
-        return "\n".join(lines), [*buttons, [btn("💬 Nhắn khách", f"A:reply:{i}"), btn("‹ Đơn cần làm", "A:list:todo:0")]]
+            buttons = [[say, doing]]
+            if order.state == DONE and order.link:
+                buttons.insert(0, [btn("🔧 Làm lại", f"A:redo:{i}")])
+            if order.state == REFUND:
+                buttons.insert(0, [btn(f"⭐ Hoàn {star_text(stars)} sao" if stars else "💸 Đã hoàn tiền", f"A:ask:back:{i}")])
+        if order.over:
+            buttons.insert(-1, [btn(f"💸 Đã trả lại {money(order.over)}", f"A:ask:over:{i}:{order.over}")])
+        return "\n".join(lines), buttons
 
-    async def admin_order(self, update, oid, title=""):
+    async def admin_order(self, update, oid, title="", extra=()):
         order = self.store.order(oid)
         if not order or order.state == DRAFT:
             return await self.show(update, f"Không có đơn #{oid}.", [[btn("⚙️ Quản trị", "A:home")]])
-        await self.show(update, *self.card(order, title))
+        text, buttons = self.card(order, title)
+        message = await self.show(update, text, [*extra, *buttons])
+        await self.new_card(update.effective_chat.id, oid, message)
 
     async def on_admin(self, update, ctx, act, *arg):
         query, who = update.callback_query, update.effective_user.id
         if act == "cast":
             return await self.do_broadcast(update, ctx, arg[0])
         if act == "say" and arg and arg[0].isdigit():
-            await query.answer()
+            await answer(query)
             ctx.user_data["typing"] = {"do": SAY, "id": int(arg[0])}
             return await self.show_new(update, f"✍️ Viết câu trả lời cho khách <code>{arg[0]}</code>. Gõ /cancel để bỏ.")
-        if act in ("home", "list", "stats", "help"):
-            await query.answer()
+        if act == "stats":
+            await answer(query)
+            ctx.user_data.pop("typing", None)
+            return await self.cmd_stats(update, ctx, *arg[:1])
+        if act == "web":
+            await answer(query)
+            return await self.cmd_web(update, ctx)
+        if act in ("home", "list", "help"):
+            await answer(query)
             ctx.user_data.pop("typing", None)
             if act == "list":
                 return await self.admin_list(update, arg[0], int(arg[1]))
-            return await {"home": self.cmd_admin, "stats": self.cmd_stats, "help": self.cmd_guide}[act](update, ctx)
+            return await {"home": self.cmd_admin, "help": self.cmd_guide}[act](update, ctx)
+        if act == "give" and arg and is_id(arg[0]):
+            await answer(query)
+            ctx.user_data["typing"] = {"do": GIVE, "id": int(arg[0])}
+            return await self.show_new(update, "🔗 Khoản này của đơn nào? Gõ số đơn, ví dụ <code>2001</code>. Gõ /cancel để bỏ.")
         if act in ("prices", "pp", "pt", "table"):
-            await query.answer()
+            await answer(query)
             return await self.admin_price(update, ctx, act, arg)
         store = self.store
         oid = int(arg[1] if act == "ask" else arg[0])
         if not store.order(oid):  # nút từ một cơ sở dữ liệu cũ
-            return await query.answer(f"Không có đơn #{oid}.", show_alert=True)
+            return await answer(query, f"Không có đơn #{oid}.", show_alert=True)
         if act == "ask":
             what, oid, *left = arg
-            await query.answer()
+            await answer(query)
             order = store.order(int(oid))
             detail = {
                 "got": f"Số tiền: <b>{money(left[0])}</b>" if left else "",
-                "no": f"Cần hoàn cho khách: <b>{money(order.paid)}</b>",
-                "back": f"Số tiền đã hoàn: <b>{money(order.paid)}</b>",
+                "no": f"Cần hoàn cho khách: <b>{money(order.owed)}</b>",
+                "over": f"Số tiền: <b>{money(order.over)}</b>. Khách sẽ được báo.",
+                "backx": f"Số tiền: <b>{money(order.owed)}</b>. Bot sẽ không trả sao cho đơn này nữa.",
+                "back": self.refund_detail(order),
+                "deny": "Đơn sẽ đóng và khách được báo. Khách chưa trả đồng nào.",
                 "done": "Khách sẽ được báo là đã xong và tự mở link kiểm tra lại.",
             }[what]
             return await self.show(
@@ -724,45 +808,37 @@ class Bot(Commands, Care):
                 f"<b>Đơn #{oid}</b>\n{CONFIRM[what]}?\n{detail}",
                 [[btn("Đúng", ":".join(("A", what, oid, *left)))], [btn("‹ Quay lại", f"A:v:{oid}")]],
             )
-        if act in ("reply", "up", "upd", "upw"):
-            return await self.care_admin(update, ctx, act, oid, arg)
-        if act == "v":
-            await query.answer()
-            return await self.admin_order(update, oid)
-        if act == "wrong":
-            order, prices = store.order(oid), store.prices()
-            if order.state not in (NEW, DOING):
-                await query.answer("Đơn đã đổi trạng thái.", show_alert=True)
+        if act == "price":
+            order = store.order(oid)
+            if str(order.v) != arg[1] or order.state not in (QUOTE, WAIT) or order.paid or order.claimed:
+                await answer(query, "Đơn đã đổi, đây là bản mới nhất.", show_alert=True)
                 return await self.admin_order(update, oid)
-            await query.answer()
-            higher = [
-                (k, prices[order.platform, k][0])
-                for k, *_ in PLATFORMS[order.platform][1]
-                if k != order.key and (order.platform, k) in prices and prices[order.platform, k][0] > order.paid
-            ]
-            text = (
-                "Link này đúng ra là dạng nào? Khách sẽ được báo trả thêm phần chênh."
-                if higher
-                else "Không có dạng nào giá cao hơn số khách đã trả."
-            )
-            return await self.show(
-                update,
-                f"<b>Đơn #{oid}</b> · {self.name(order)}\n{text}",
-                [[btn(f"{type_name(order.platform, k)} · thêm {money(a - order.paid)}", f"A:set:{oid}:{k}")] for k, a in higher]
-                + [[btn("‹ Quay lại", f"A:v:{oid}")]],
-            )
+            await answer(query)
+            return await self.ask_price(update, ctx, order)
+        if act == "back" and store.stars_of(oid) and store.order(oid).state == REFUND:
+            for row in store.stars_of(oid):
+                if not await self.return_stars(row):
+                    other = [[btn("💸 Đã trả bằng cách khác", f"A:ask:backx:{oid}")]]
+                    return await self.admin_order(update, oid, "⚠️ Telegram chưa trả được sao, bạn bấm lại sau ít phút", other)
+        if act == "reply":
+            return await self.care_admin(update, ctx, oid)
+        if act == "v":
+            await answer(query)
+            return await self.admin_order(update, oid)
         actions = {
-            "take": lambda: store.take(oid, who),
             "done": lambda: store.finish(oid, who),
             "redo": lambda: store.reopen(oid, who),
             "no": lambda: store.refuse(oid, who),
             "back": lambda: store.refunded(oid, who),
+            "backx": lambda: store.refunded(oid, who),
+            "over": lambda: store.over_returned(oid, int(arg[1]), who),
             "unseen": lambda: store.unclaim(oid, who),
-            "set": lambda: store.retype(oid, arg[1], who),
+            "sug": lambda: self.sug(oid, int(arg[1]), arg[2], who),
+            "deny": lambda: store.deny(oid, int(arg[1]), who),
             "got": lambda: store.confirm_money(oid, int(arg[1]), who),
         }
         ok = act in actions and actions[act]()
-        await query.answer(None if ok else "Đơn đã đổi trạng thái.", show_alert=not ok)
+        await answer(query, None if ok else "Đơn đã đổi trạng thái.", show_alert=not ok)
         self.wake.set()
         await self.admin_order(update, oid)
 
@@ -778,10 +854,8 @@ class Bot(Commands, Care):
 
         def cost(p, k):
             if (p, k) not in prices:
-                return "chưa nhận"
-            amount, time_, days = prices[p, k]
-            cover = "BH vĩnh viễn" if days >= FOREVER else f"BH {days} ngày" if days else ""
-            return " · ".join(filter(None, (money(amount), time_, cover)))
+                return "chưa có"
+            return offer_line(*prices[p, k])
 
         if act == "pt":
             platform, key = arg
@@ -789,7 +863,7 @@ class Bot(Commands, Care):
             return await self.show(
                 update,
                 f"<b>{PLATFORMS[platform][0]} · {type_name(platform, key)}</b>\nĐang là: {escape(cost(platform, key))}\n\n"
-                "Gửi giá mới, ví dụ:\n<code>500k</code>\n<code>1.500.000, 1-3 ngày, BH 30 ngày</code>\nBảo hành: <code>BH 7</code> hoặc <code>BH vĩnh viễn</code>, bỏ trống là không có.\nGửi <code>bỏ</code> để ngừng nhận dạng này.",
+                "Gửi giá mới, ví dụ:\n<code>500k</code>\n<code>1.500.000, 1-3 ngày, BH 30 ngày</code>\nBảo hành: <code>BH 7</code> hoặc <code>BH vĩnh viễn</code>, bỏ trống là không có.\nGửi <code>bỏ</code> để xoá giá gợi ý này.",
                 [[btn("‹ Quay lại", "A:pp:" + platform)]],
             )
         if act == "pp":
@@ -816,7 +890,7 @@ class Bot(Commands, Care):
         ]
         await self.show(
             update,
-            note + f"💰 <b>Bảng giá</b>: {len(prices)}/{total} dạng đã có giá.\nDạng chưa có giá thì khách không thấy và không đặt được.",
+            note + f"💰 <b>Bảng giá</b>: {len(prices)}/{total} dạng đã có giá.\nGiá ở đây chỉ để gợi ý khi bạn báo giá, khách không thấy.",
             [*rows(buttons, 2), [btn("📝 Nhập cả bảng", "A:table"), btn("⚙️ Quản trị", "A:home")]],
         )
 
@@ -843,11 +917,14 @@ class Bot(Commands, Care):
         kind, data = item["kind"], item["data"]
         order = self.store.order(item["order_id"]) if item["order_id"] else None
         if kind == "admin_unknown":
-            amount, content = json.loads(data)
+            amount, content, row, hint = (*json.loads(data), 0, 0)[:4]
+            why = f"có mã của đơn #{hint}, nhưng đơn đó đang chưa có giá" if hint else "không khớp đơn nào"
             return (
-                f"⚠️ Tiền vào <b>{money(amount)}</b> không khớp đơn nào.\nNội dung: {escape(content) or '(trống)'}\n\nTìm đúng đơn, gõ #số đơn rồi bấm “Đã nhận đủ tiền”.",
-                [],
+                f"⚠️ Tiền vào <b>{money(amount)}</b> {why}.\nNội dung: {escape(content) or '(trống)'}\n\nTìm ra đơn thì bấm nút dưới để cộng tiền vào đơn đó.",
+                [[btn("🔗 Gắn vào đơn", f"A:give:{row}")]] * bool(row) + [[btn(f"🧾 Mở đơn #{hint}", f"A:v:{hint}")]] * bool(hint),
             )
+        if kind == "admin_note":
+            return escape(data), [[btn(f"🧾 Mở đơn #{order.id}", f"A:v:{order.id}")]] if order else []
         if kind == "broadcast":
             return escape(data), []
         if kind == "admin_feedback":
@@ -860,14 +937,18 @@ class Bot(Commands, Care):
         if kind == "user_say":
             lang = self.store.user(item["chat_id"])["lang"]
             return t(lang, kind, words=escape(data)), [[btn(t(lang, "answer_btn"), "f"), btn(t(lang, "home_btn"), "h")]]
+        if kind in DEAL_KINDS:
+            return self.deal_notice(kind, order, data)
         if kind in CARE_KINDS:
             return self.care_notice(kind, order, data)
         if kind.startswith("admin_"):
             title = {
-                "admin_new": f"🔔 ĐƠN MỚI, ĐÃ THANH TOÁN {money(order.paid)}",
+                "admin_new": f"💰 Khách đã trả đủ {money(order.paid)}, bạn làm được rồi",
                 "admin_claim": "🔍 Khách báo đã trả tiền, cần kiểm tra",
                 "admin_extra": f"⚠️ Tiền vào thêm {money(data or 0)} cho đơn này",
                 "admin_refund": "💸 Khách cần hoàn tiền",
+                "admin_short": f"💰 Mới nhận {money(data or 0)}, còn thiếu {money(order.left)}",
+                "admin_due": "⏰ Đơn đã trễ hẹn" if (self.deadline(order) or time.time() + 1) < time.time() else "⏰ Đơn sắp tới hẹn",
             }[kind]
             return self.card(order, title)
         lang = self.store.user(order.user_id)["lang"]
@@ -877,29 +958,40 @@ class Bot(Commands, Care):
             id=order.id,
             name=self.name(order, lang),
             price=money(order.amount),
-            paid=money(order.paid),
+            payout=self.payout(order, lang),
+            paid=money(int(data or order.paid) if kind == "user_refunded" else order.owed),
             left=money(order.left),
             data=money(data or 0),
             due=self.due_line(order, lang),
         )
-        unpaid = kind in ("user_more", "user_short", "user_not_seen")
+        unpaid = kind in ("user_short", "user_not_seen")
         first = btn(t(lang, "pay_btn"), f"m:{order.id}:") if unpaid else btn(t(lang, "view_btn"), f"o:{order.id}")
-        buttons = [[first, self.ask_button(order, lang)]]
+        buttons = [[self.refund_button(order, lang)], [first]] if kind == "user_refund" else [[first, self.ask_button(order, lang)]]
         if order.paid and order.state in UNPAID and unpaid:
             buttons.append([btn(t(lang, "stop_btn"), f"x:{order.id}")])
         return text, buttons
 
     async def flush(self):
+        if time.time() < self.hold:
+            return
         for item in self.store.notices():
+            if item["id"] in self.sent:  # đã gửi rồi nhưng lần trước chưa xoá được khỏi hàng chờ
+                self.store.notice_done(item["id"])
+                self.sent.discard(item["id"])
+                continue
             try:
                 message = self.notice(item)
                 if message is None:  # tới lúc gửi thì không còn cần nữa
                     self.store.notice_done(item["id"])
                     continue
                 text, buttons = message
-                await self.app.bot.send_message(item["chat_id"], text, reply_markup=InlineKeyboardMarkup(buttons) if buttons else None)
-            except RetryAfter:
-                self.store.notice_later(item["id"], 60)
+                sent = await self.app.bot.send_message(
+                    item["chat_id"], text, reply_markup=InlineKeyboardMarkup(buttons) if buttons else None
+                )
+            except RetryAfter as exc:  # Telegram bảo chờ thì cả hàng cùng chờ
+                wait = getattr(exc.retry_after, "total_seconds", lambda at=exc.retry_after: at)()
+                self.hold = time.time() + wait + 1
+                return log.warning("Telegram bảo chờ %s giây", wait)
             except (Forbidden, BadRequest) as exc:  # người nhận đã chặn bot hoặc chưa từng bấm /start
                 log.error("không gửi được %s tới %s: %s", item["kind"], item["chat_id"], exc)
                 # Admin mở bot muộn vẫn phải nhận được đơn, nên thử lại trong khoảng một ngày.
@@ -912,19 +1004,31 @@ class Bot(Commands, Care):
                 self.store.notice_later(item["id"], min(600, 10 * 2 ** min(item["tries"], 6)))
             except Exception:  # một thông báo hỏng không được chặn các thông báo sau
                 log.exception("không dựng được thông báo %s", item["kind"])
+                self.errors += 1
                 self.store.notice_later(item["id"], 600)
             else:
+                self.sent.add(item["id"])
                 self.store.notice_done(item["id"])
+                if item["order_id"] and item["kind"].startswith("admin_") and item["kind"] != "admin_note":
+                    await self.new_card(item["chat_id"], item["order_id"], sent.message_id)
+                self.sent.discard(item["id"])
 
     async def send_loop(self):
         while True:
             self.wake.clear()
             try:
                 self.remind()
-                self.tidy()
+                self.slow()
+                if self.tidy():
+                    await self.return_unneeded_stars()
                 await self.flush()
+                await self.pulse()
+                if time.time() - self.star_checked > 3600:
+                    self.star_checked = time.time()
+                    await self.missed_stars()
             except Exception:
                 log.exception("lỗi khi gửi thông báo")
+                self.errors += 1
             try:
                 await asyncio.wait_for(self.wake.wait(), 15)
             except asyncio.TimeoutError:
