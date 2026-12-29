@@ -9,28 +9,29 @@ LANGS = {"vi": "Tiếng Việt", "en": "English"}
 T = {
     "got_link": ("📨 <b>Đã nhận link, đơn #{id}</b>\n🔗 {link}", "📨 <b>Link received, order #{id}</b>\n🔗 {link}"),
     "talk_here": (
-        "Bạn cần nói thêm gì cứ nhắn vào đây, chúng tôi thường trả lời trong 30 phút.",
-        "Just write here if you want to add anything. We usually reply within 30 minutes.",
+        "Chúng tôi xem link rồi gửi giá cho bạn, thường trong 30 phút. Có thắc mắc thì nhắn thẳng admin.",
+        "We will review it and send you a price, usually within 30 minutes. Any questions? Message the admin.",
     ),
-    "which": ("💬 Tin này là về đơn nào?", "💬 Which order is this about?"),
-    "not_order_btn": ("💬 Chuyện khác", "💬 Something else"),
-    "ask_sent": ("✅ Đã gửi, đơn #{id}.", "✅ Sent, order #{id}."),
-    "talk_btn": ("💬 Trao đổi thêm", "💬 Keep talking"),
+    "no_btn": ("✖️ Không làm", "✖️ No, thanks"),
     "user_reply": ("💬 <b>Đơn #{id}</b>\n\n{words}", "💬 <b>Order #{id}</b>\n\n{words}"),
-    "offer": ("🤝 <b>Đơn #{id}: giá chốt {price}</b>\n\n🔗 {link}", "🤝 <b>Order #{id}: agreed price {price}</b>\n\n🔗 {link}"),
+    "offer": ("💰 <b>Đơn #{id}: giá {price}</b>\n\n🔗 {link}", "💰 <b>Order #{id}: {price}</b>\n\n🔗 {link}"),
     "user_remind": (
-        "⏳ <b>Đơn #{id} vẫn đang chờ thanh toán: {price}</b>\n\n🔗 {link}",
-        "⏳ <b>Order #{id} is still awaiting payment: {price}</b>\n\n🔗 {link}",
+        "⏳ <b>Đơn #{id} đang chờ bạn quyết định: {price}</b>\n\n🔗 {link}",
+        "⏳ <b>Order #{id} is waiting for your decision: {price}</b>\n\n🔗 {link}",
     ),
     "takes": ("⏱ {eta}", "⏱ {eta}"),
     "stars_btn": ("⭐ {n} sao", "⭐ {n} Stars"),
     "user_denied": (
-        "Đơn #{id} đã đóng vì hai bên chưa chốt được. Bạn chưa phải trả khoản nào. Muốn trao đổi lại thì gửi link lần nữa nhé.",
-        "Order #{id} is closed because we did not reach an agreement. You have not been charged. Send the link again to restart.",
+        "Chúng tôi không nhận làm đơn #{id}, đơn đã đóng. Bạn không phải trả khoản nào.",
+        "We can't take on order #{id}, so it is now closed. You have not been charged.",
+    ),
+    "user_checking": (
+        "💰 <b>Tiền đơn #{id} đã vào: {paid}</b>\n\nAdmin đang xác nhận. Xong là đơn được xử lý và bot nhắn bạn ngay.",
+        "💰 <b>Payment for order #{id} has arrived: {paid}</b>\n\nThe admin is confirming it. Work starts right after, and the bot will message you.",
     ),
     "user_paid": (
-        "✅ <b>Đã nhận đủ tiền đơn #{id}</b>, chúng tôi bắt đầu xử lý.{due}\n\nCó tin mới là bot nhắn bạn.",
-        "✅ <b>Payment received for order #{id}</b>. We have started working on it.{due}\n\nYou will get a message with any news.",
+        "✅ <b>Đơn #{id} đã được xác nhận</b>, chúng tôi bắt đầu xử lý.{due}\n\nCó tin mới là bot nhắn bạn.",
+        "✅ <b>Order #{id} is confirmed</b>. We have started working on it.{due}\n\nYou will get a message with any news.",
     ),
     "price": ("\n💰 Giá: <b>{price}</b>", "\n💰 Price: <b>{price}</b>"),
     "payout_bank": (
@@ -66,10 +67,10 @@ T = {
     "other_way_btn": ("‹ Cách trả khác", "‹ Other ways to pay"),
     "left": ("\n💰 Còn thiếu <b>{left}</b>", "\n💰 Remaining: <b>{left}</b>"),
     "sure_drop": (
-        "<b>Huỷ đơn #{id}?</b>\n\nGiá đã chốt <b>{price}</b> sẽ mất, muốn làm lại phải chốt giá từ đầu.",
-        "<b>Cancel order #{id}?</b>\n\nYou will lose the agreed price of <b>{price}</b> and need to agree on a new price to start again.",
+        "<b>Không làm đơn #{id}?</b>\n\nĐơn giá {price} sẽ đóng lại. Bạn không phải trả khoản nào.",
+        "<b>Close order #{id}?</b>\n\nThe {price} order will be closed. You will not be charged.",
     ),
-    "yes_drop": ("🗑 Đúng, huỷ", "🗑 Yes, cancel"),
+    "yes_drop": ("✖️ Đúng, không làm", "✖️ Yes, close it"),
     "covered": (
         "🛡 <b>Link này thuộc đơn #{id}, còn bảo hành đến {day}</b>\n\nNội dung hiện lại thì bấm nút dưới, chúng tôi làm lại miễn phí.",
         "🛡 <b>This link belongs to order #{id}, under warranty until {day}</b>\n\nIf it came back, tap below and we will redo it for free.",
@@ -79,8 +80,8 @@ T = {
         "🛡 <b>This link belongs to order #{id}, with a lifetime warranty</b>\n\nIf it came back, tap below and we will redo it for free.",
     ),
     "no_photo": (
-        "🖼 Bot chưa nhận ảnh. Bạn dán link cần gỡ vào đây, hoặc nhắn bằng chữ nhé.",
-        "🖼 I can't read photos yet. Paste the link you want removed, or write a message.",
+        "🖼 Bot chưa nhận ảnh. Bạn dán link cần gỡ vào đây, hoặc gửi ảnh thẳng cho admin nhé.",
+        "🖼 I can't read photos yet. Paste the link you want removed, or send the photo to the admin.",
     ),
     "too_many_links": (
         "Mỗi tin nhận tối đa {n} link, phần còn lại bạn gửi thêm nhé.",
@@ -96,8 +97,8 @@ T = {
     ),
     "other": ("🔗 Trang khác", "🔗 Other site"),
     "home": (
-        "👋 Chào <b>{name}</b>, đây là <b>MediaRemover</b>.\n\n🔗 <b>Dán link cần gỡ vào đây</b>, chúng tôi xem và báo giá riêng cho link đó ngay trong bot. Đồng ý giá rồi bạn mới trả tiền.\n\n🔒 Bot chỉ cần link, đừng gửi mật khẩu hay mã đăng nhập.",
-        "👋 Hi <b>{name}</b>, this is <b>MediaRemover</b>.\n\n🔗 <b>Paste the link you want removed</b>. We review it and send you a price right here. You only pay after you agree.\n\n🔒 Only the link is needed. Never send a password or login code.",
+        "👋 Chào <b>{name}</b>, đây là <b>MediaRemover</b>.\n\n🔗 <b>Dán link cần gỡ vào đây</b>, chúng tôi xem và gửi giá ngay trong bot. Giá cố định, đồng ý thì trả tiền, không thì thôi.\n\n🔒 Bot chỉ cần link, đừng gửi mật khẩu hay mã đăng nhập.",
+        "👋 Hi <b>{name}</b>, this is <b>MediaRemover</b>.\n\n🔗 <b>Paste the link you want removed</b>. We review it and send you a fixed price right here. Pay only if you agree.\n\n🔒 Only the link is needed. Never send a password or login code.",
     ),
     "home_back": (
         "👋 Chào lại <b>{name}</b>! Bạn có <b>{n}</b> đơn đang mở.\n\n🔗 Dán link mới vào đây, hoặc bấm vào đơn để xem:",
@@ -113,6 +114,10 @@ T = {
     "how": (
         "❔ <b>Cách lấy link{name}</b>\n\n{way}\n\nXong quay lại đây và dán link vào.",
         "❔ <b>How to get the link:{name}</b>\n\n{way}\n\nThen come back and paste it here.",
+    ),
+    "from_web": (
+        "👋 Chào <b>{name}</b>, đây là <b>MediaRemover</b>.\n\n🔗 <b>Dán link {platform} cần gỡ vào đây</b>, chúng tôi xem và gửi một giá cố định. Đồng ý thì trả tiền, không thì thôi.\n\n❔ <b>Cách lấy link</b>\n{way}\n\n🔒 Đừng gửi mật khẩu hay mã đăng nhập.",
+        "👋 Hi <b>{name}</b>, this is <b>MediaRemover</b>.\n\n🔗 <b>Paste the {platform} link you want removed</b>. We review it and send you a fixed price. Pay only if you agree.\n\n❔ <b>How to get the link</b>\n{way}\n\n🔒 Never send a password or login code.",
     ),
     "how_any": (
         "1. Mở đúng bài, video, trang hoặc tài khoản cần gỡ\n2. Trong ứng dụng: bấm Chia sẻ, rồi Sao chép liên kết\n3. Trên trình duyệt: chép địa chỉ ở thanh trên cùng",
@@ -133,11 +138,6 @@ T = {
     "how_serp": (
         "1. Tìm trên Google bằng từ khoá làm hiện kết quả đó\n2. Bấm vào thanh địa chỉ ở trên cùng\n3. Chép toàn bộ địa chỉ trang kết quả",
         "1. Search Google with the words that show the result\n2. Tap the address bar at the top\n3. Copy the whole address of the results page",
-    ),
-    "human_btn": ("💬 Nhắn người hỗ trợ", "💬 Message a person"),
-    "human_ask": (
-        "💬 Bạn viết câu hỏi vào đây, người hỗ trợ sẽ trả lời ngay trong bot. Gõ /cancel để bỏ.",
-        "💬 Write your question here. A person will reply in this chat. Type /cancel to stop.",
     ),
     "user_say": ("💬 <b>MediaRemover trả lời</b>\n\n{words}", "💬 <b>MediaRemover replied</b>\n\n{words}"),
     "pay_head": ("💳 <b>Đơn #{id} · {left}</b>\n{name}", "💳 <b>Order #{id} · {left}</b>\n{name}"),
@@ -175,8 +175,8 @@ T = {
     ),
     "wiped": ("(link đã được xoá)", "(link deleted)"),
     "policy": (
-        "📄 <b>Chính sách</b>\n\n<b>Thanh toán</b>\nMỗi link được báo giá riêng. Bạn đồng ý giá rồi mới trả, không phát sinh thêm. Chúng tôi bắt đầu khi nhận đủ tiền.\n\n<b>Kết quả</b>\nViệc gỡ do nền tảng quyết định, nên chúng tôi không hứa chắc. Không gỡ được thì hoàn 100%. Cần hoàn tiền, bạn nhắn thẳng admin để được giải quyết.\n\n<b>Bảo hành</b>\nThời hạn ghi trong từng đơn. Nội dung hiện lại trong hạn đó thì chúng tôi làm lại miễn phí.\n\n<b>Dữ liệu</b>\nBot chỉ cần link, không cần mật khẩu hay mã đăng nhập. Link và tin nhắn được xoá 14 ngày sau khi đơn đóng hoặc hết bảo hành, bản sao lưu giữ thêm tối đa 7 ngày.",
-        "📄 <b>Policy</b>\n\n<b>Payment</b>\nEach link gets its own price. You pay only after you agree, with no extra fees. We start once the full amount arrives.\n\n<b>Results</b>\nThe platform makes the final decision, so we can't guarantee removal. If we can't remove it, you get a 100% refund. For any refund, message the admin directly.\n\n<b>Warranty</b>\nThe period is shown on each order. If the content comes back within it, we redo the work for free.\n\n<b>Your data</b>\nWe only need the link, never a password or login code. Links and messages are deleted 14 days after the order closes or the warranty ends. Backups are kept for up to 7 more days.",
+        "📄 <b>Chính sách</b>\n\n<b>Thanh toán</b>\nMỗi link có một giá cố định, không trả giá. Bạn đồng ý thì mới trả, không phát sinh thêm. Chúng tôi bắt đầu khi nhận đủ tiền.\n\n<b>Kết quả</b>\nViệc gỡ do nền tảng quyết định, nên chúng tôi không hứa chắc. Không gỡ được thì hoàn 100%. Cần hoàn tiền, bạn nhắn thẳng admin để được giải quyết.\n\n<b>Bảo hành</b>\nThời hạn ghi trong từng đơn. Nội dung hiện lại trong hạn đó thì chúng tôi làm lại miễn phí.\n\n<b>Dữ liệu</b>\nBot chỉ cần link, không cần mật khẩu hay mã đăng nhập. Link và tin nhắn được xoá 14 ngày sau khi đơn đóng hoặc hết bảo hành, bản sao lưu giữ thêm tối đa 7 ngày.",
+        "📄 <b>Policy</b>\n\n<b>Payment</b>\nEach link gets its own fixed price, which is not negotiable. You pay only if you agree, with no extra fees. We start once the full amount arrives.\n\n<b>Results</b>\nThe platform makes the final decision, so we can't guarantee removal. If we can't remove it, you get a 100% refund. For any refund, message the admin directly.\n\n<b>Warranty</b>\nThe period is shown on each order. If the content comes back within it, we redo the work for free.\n\n<b>Your data</b>\nWe only need the link, never a password or login code. Links and messages are deleted 14 days after the order closes or the warranty ends. Backups are kept for up to 7 more days.",
     ),
     "wipe_btn": ("🗑 Xoá dữ liệu của tôi", "🗑 Delete my data"),
     "wipe_ask": (
@@ -186,22 +186,15 @@ T = {
     "wipe_yes": ("Đúng, xoá", "Yes, delete"),
     "wipe_done": ("✅ Đã xoá.", "✅ Deleted."),
     "wipe_left": ("✅ Đã xoá. Còn {n} đơn đang mở được giữ tới khi xong.", "✅ Deleted. {n} open order(s) are kept until finished."),
-    "ask_btn": ("💬 Hỏi về đơn này", "💬 Ask about this order"),
-    "ask_how": (
-        "💬 Bạn viết câu hỏi về đơn #{id} vào đây. Gõ /cancel để bỏ.",
-        "💬 Write your question about order #{id} here. Type /cancel to stop.",
-    ),
     "stars_late": (
         "⭐ Telegram đã trừ sao, bot đang ghi vào đơn #{id}. Bạn không cần trả lại.",
         "⭐ Telegram took the Stars and we are adding them to order #{id}. Please don't pay again.",
     ),
-    "ask_many": ("Bạn chờ một chút rồi gửi tiếp nhé.", "Please wait a while before sending again."),
     "too_long": (
         "Tin hơi dài, tối đa {n} ký tự. Bạn viết ngắn lại giúp nhé.",
         "That is too long, the limit is {n} characters. Please shorten it.",
     ),
     "text_only": ("✍️ Phần này chỉ nhận chữ, bạn viết giúp nhé.", "✍️ Text only here, please write your message."),
-    "answer_btn": ("↩️ Trả lời", "↩️ Reply"),
     "view_btn": ("🧾 Xem đơn", "🧾 View order"),
     "pay_btn": ("💳 Trả tiền", "💳 Pay"),
     "check_btn": ("🔗 Mở link kiểm tra", "🔗 Open the link to check"),
@@ -219,16 +212,18 @@ T = {
     "muted": ("🔕 Bot sẽ không nhắc đơn chưa trả nữa.", "🔕 You will no longer get payment reminders."),
     "unmuted": ("🔔 Đã bật lại lời nhắc.", "🔔 Reminders are on again."),
     "ev_new": ("Đã nhận đủ tiền", "Payment received"),
+    "ev_check": ("Tiền đã vào, chờ xác nhận", "Payment arrived, being confirmed"),
     "ev_doing": ("Bắt đầu xử lý", "Work started"),
     "ev_done": ("Hoàn tất", "Completed"),
     "ev_refund": ("Chuyển sang hoàn tiền", "Refund started"),
     "ev_refunded": ("Đã hoàn tiền", "Refunded"),
     "support_text": (
-        "💬 <b>Hỗ trợ</b>\nCần hỏi về một đơn thì mở đơn đó và bấm “Hỏi về đơn này”. Việc khác thì nhắn ở đây.",
-        "💬 <b>Support</b>\nFor an order, open it and tap “Ask about this order”. For anything else, message us here.",
+        "💬 <b>Cần hỗ trợ?</b>\nBấm nút bên dưới để nhắn thẳng admin.",
+        "💬 <b>Need help?</b>\nTap the button below to message the admin directly.",
     ),
+    "ask_words": ("Đơn #{id}: ", "Order #{id}: "),
     "site_btn": ("🌐 Website", "🌐 Website"),
-    "contact_btn": ("💬 Liên hệ hỗ trợ", "💬 Contact support"),
+    "contact_btn": ("💬 Nhắn admin", "💬 Message admin"),
     "home_btn": ("🏠 Trang chính", "🏠 Home"),
     "drop_btn": ("🗑 Huỷ đơn", "🗑 Cancel order"),
     "steps": ("\n\n{a} Thanh toán  ›  {b} Xử lý  ›  {c} Hoàn tất", "\n\n{a} Payment  ›  {b} Processing  ›  {c} Completed"),
@@ -237,8 +232,8 @@ T = {
     "lang": ("🌐 Ngôn ngữ", "🌐 Language"),
     "back": ("‹ Quay lại", "‹ Back"),
     "no_link": (
-        "🔗 Bot chưa thấy link. Dán link vào là chúng tôi báo giá, hoặc nhắn cho người hỗ trợ.",
-        "🔗 I can't see a link. Paste one to get a price, or message a person.",
+        "🔗 Bot chỉ nhận link. Dán link cần gỡ vào là chúng tôi gửi giá. Có thắc mắc thì nhắn thẳng admin.",
+        "🔗 I only take links. Paste the one you want removed to get a price. Any questions? Message the admin.",
     ),
     "general": (
         "Đây là trang chung, không phải nội dung cụ thể. Bạn mở đúng nội dung cần gỡ rồi chép link.",
@@ -250,6 +245,20 @@ T = {
     "paid_part": ("\n✅ Đã trả {paid} trên {price}", "\n✅ Paid {paid} of {price}"),
     "state": ("\n\nTrạng thái: <b>{state}</b>", "\n\nStatus: <b>{state}</b>"),
     "bank_btn": ("🏦 Chuyển khoản QR", "🏦 Bank transfer (QR)"),
+    "paypal_btn": ("🅿️ PayPal", "🅿️ PayPal"),
+    "paypal": (
+        "\n\nSố tiền: <b>{usd} USD</b>\n\nBấm nút dưới để trả trên trang PayPal. Trả xong là bot tự báo. Trang này dùng được trong 6 giờ.",
+        "\n\nAmount: <b>{usd} USD</b>\n\nTap the button below to pay on PayPal. The bot will message you once it is paid. The page works for 6 hours.",
+    ),
+    "paypal_open": ("🅿️ Trả {usd} USD trên PayPal", "🅿️ Pay {usd} USD with PayPal"),
+    "paypal_down": (
+        "⚠️ PayPal tạm thời chưa dùng được. Bạn thử lại sau ít phút, hoặc chọn cách khác.",
+        "⚠️ PayPal is not available right now. Please try again in a few minutes or choose another way.",
+    ),
+    "usdt_down": (
+        "⚠️ USDT tạm thời chưa dùng được. Bạn thử lại sau ít phút, hoặc chọn cách khác.",
+        "⚠️ USDT is not available right now. Please try again in a few minutes or choose another way.",
+    ),
     "usdt_btn": ("💵 USDT", "💵 USDT"),
     "bank": (
         "\n\nQuét mã QR, hoặc chuyển tay:\n\n{bank}\nSố tài khoản: <code>{no}</code>\nTên: {owner}\nSố tiền: <b>{left}</b>\nNội dung: <code>{code}</code>\n\nGiữ đúng số tiền và nội dung.",
@@ -257,8 +266,8 @@ T = {
     ),
     "auto": (" Tiền vào là bot tự báo.", " You will be notified once it arrives."),
     "usdt": (
-        "\n\nMạng: <b>{network}</b>\nĐịa chỉ: <code>{address}</code>\nSố tiền: <code>{usdt}</code> USDT\n\nBot phải nhận đúng số này. Chuyển xong bấm nút bên dưới.",
-        "\n\nNetwork: <b>{network}</b>\nAddress: <code>{address}</code>\nAmount: <code>{usdt}</code> USDT\n\nThis exact amount must arrive. Press the button after sending.",
+        "\n\nMạng: <b>{network}</b>\nĐịa chỉ: <code>{address}</code>\nSố tiền: <code>{usdt}</code> USDT\n\nVí phải nhận đúng số này, tính cả số lẻ, nên phí mạng bạn trả thêm. Chuyển trong 24 giờ, xong bấm nút bên dưới.",
+        "\n\nNetwork: <b>{network}</b>\nAddress: <code>{address}</code>\nAmount: <code>{usdt}</code> USDT\n\nThis exact amount must arrive, including the decimals, so add the network fee on top. Send it within 24 hours, then press the button below.",
     ),
     "claim_btn": ("✅ Tôi đã chuyển", "✅ I have paid"),
     "claimed": ("Đang kiểm tra tiền", "Checking payment"),
@@ -285,10 +294,10 @@ T = {
     "user_refund": ("↩️ Đơn #{id} sẽ được hoàn <b>{paid}</b>.\n\n{payout}", "↩️ Order #{id} will be refunded <b>{paid}</b>.\n\n{payout}"),
     "user_refunded": ("Đã hoàn {paid} của đơn #{id}.", "{paid} for order #{id} has been refunded."),
     "guide": (
-        "<b>Cách dùng</b>\n1. Dán link cần gỡ vào đây.\n2. Nhắn qua lại với chúng tôi ngay tại đây để chốt giá.\n3. Bạn trả tiền, chúng tôi bắt đầu xử lý và báo bạn khi xong.\n\n"
-        "/don đơn của tôi\n/chinhsach hoàn tiền, bảo hành, dữ liệu\n/search tìm đơn\n/profile tài khoản\n/support liên hệ hỗ trợ\n/feedback gửi góp ý\n/ngonngu đổi ngôn ngữ\n/cancel bỏ bước đang làm",
-        "<b>How it works</b>\n1. Paste the link you want removed.\n2. Talk with us right here until we agree on a price.\n3. Once paid, we start and tell you when it is done.\n\n"
-        "/orders my orders\n/policy refunds, warranty, data\n/search find an order\n/profile account\n/support contact us\n/feedback send feedback\n/language change language\n/cancel cancel this step",
+        "<b>Cách dùng</b>\n1. Dán link cần gỡ vào đây.\n2. Chúng tôi xem link và gửi bạn một giá cố định.\n3. Đồng ý thì trả tiền, chúng tôi làm và báo khi xong. Không đồng ý thì bấm “Không làm”.\n\n"
+        "/don đơn của tôi\n/chinhsach hoàn tiền, bảo hành, dữ liệu\n/search tìm đơn\n/profile tài khoản\n/support nhắn admin\n/ngonngu đổi ngôn ngữ\n/cancel bỏ bước đang làm",
+        "<b>How it works</b>\n1. Paste the link you want removed.\n2. We review it and send you a fixed price.\n3. If you agree, pay and we start, then tell you when it is done. If not, tap “No, thanks”.\n\n"
+        "/orders my orders\n/policy refunds, warranty, data\n/search find an order\n/profile account\n/support message the admin\n/language change language\n/cancel cancel this step",
     ),
     "profile": (
         "👤 <b>{name}</b>\nID: <code>{id}</code>\n\n📦 Đơn đã đặt: {orders}\n⏳ Đang mở: {open}\n✅ Đã xong: {done}",
@@ -300,18 +309,13 @@ T = {
     ),
     "found": ("Tìm thấy:", "Found:"),
     "not_found": ("Không tìm thấy đơn nào.", "No matching orders."),
-    "feedback_ask": (
-        "Bạn viết góp ý hoặc câu hỏi vào đây. Gõ /cancel để bỏ.",
-        "Write your feedback or question here. Type /cancel to stop.",
-    ),
-    "feedback_done": ("✅ Đã gửi, người hỗ trợ sẽ trả lời ngay trong bot.", "✅ Sent. A person will reply in this chat."),
-    "feedback_wait": ("Bạn chờ một chút rồi gửi tiếp nhé.", "Please wait a moment before sending again."),
     "support": ("\nHỗ trợ: {who}", "\nSupport: {who}"),
 }
 STATES = {
-    "quote": ("Đang trao đổi", "In discussion"),
-    "wait": ("Chờ thanh toán", "Awaiting payment"),
+    "quote": ("Chờ báo giá", "Awaiting price"),
+    "wait": ("Đã có giá, chờ khách", "Price ready"),
     "more": ("Chờ trả thêm", "Extra payment needed"),
+    "check": ("Đã trả, chờ xác nhận", "Paid, being confirmed"),
     "doing": ("Đang làm", "In progress"),
     "done": ("Hoàn thành", "Completed"),
     "refund": ("Chờ hoàn tiền", "Refund pending"),
@@ -319,9 +323,10 @@ STATES = {
     "cancel": ("Đã huỷ", "Cancelled"),
 }
 ICON = {
-    "quote": "💬",
+    "quote": "📨",
     "wait": "⏳",
     "more": "➕",
+    "check": "💰",
     "doing": "🔧",
     "done": "✅",
     "refund": "💸",

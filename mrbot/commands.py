@@ -20,8 +20,7 @@ USER_MENU = [
     ("search", "Tìm đơn"),
     ("profile", "Thông tin tài khoản"),
     ("help", "Hướng dẫn"),
-    ("support", "Liên hệ hỗ trợ"),
-    ("feedback", "Gửi góp ý"),
+    ("support", "Nhắn admin"),
     ("ngonngu", "Ngôn ngữ / Language"),
 ]
 USER_MENU_EN = [
@@ -31,12 +30,11 @@ USER_MENU_EN = [
     ("search", "Find an order"),
     ("profile", "My account"),
     ("help", "How it works"),
-    ("support", "Contact support"),
-    ("feedback", "Send feedback"),
+    ("support", "Message the admin"),
     ("language", "Language / Ngôn ngữ"),
 ]
 ADMIN_MENU = [
-    ("baogia", "Admin: đang trao đổi"),
+    ("baogia", "Admin: đơn chờ chốt"),
     ("viec", "Admin: đang làm"),
     ("gia", "Admin: giá gợi ý"),
     ("stats", "Admin: thống kê"),
@@ -45,9 +43,9 @@ ADMIN_MENU = [
 ]
 ADMIN_HELP = """<b>Lệnh admin</b>
 /admin bảng quản trị
-/baogia đơn đang trao đổi
+/baogia đơn chờ báo giá, chờ khách trả lời
 /viec đơn đang làm
-/gia giá gợi ý khi chốt
+/gia giá gợi ý khi báo giá
 /stats thống kê đơn và tiền
 /login đăng nhập web admin
 /search số đơn, link hoặc tên khách
@@ -92,8 +90,7 @@ class Commands:
             ("menu", self.cmd_start),
             ("profile", self.cmd_profile),
             ("search", self.cmd_search),
-            (["support", "lienhe", "paysupport"], self.cmd_support),
-            ("feedback", self.cmd_feedback),
+            (["support", "lienhe", "paysupport", "feedback"], self.cmd_support),
             (["chinhsach", "policy", "terms"], self.cmd_policy),
             (["cancel", "huy"], self.cmd_cancel),
         ):
@@ -143,9 +140,7 @@ class Commands:
 
     async def cmd_support(self, update, ctx):
         lang = self.lang(update)
-        buttons = [[InlineKeyboardButton(t(lang, "human_btn"), callback_data="f")]]
-        if self.cfg.support:
-            buttons.append([self.contact(lang)])
+        buttons = [self.contact(lang)] if self.cfg.support else []
         if self.cfg.website:
             buttons.append([InlineKeyboardButton(t(lang, "site_btn"), url=self.cfg.website)])
         await self.show(update, t(lang, "support_text"), buttons + self.home_row(lang))
@@ -154,22 +149,6 @@ class Commands:
         lang = self.lang(update)
         last = [[InlineKeyboardButton(t(lang, "back"), callback_data="o:" + oid)]] if oid.isdigit() else self.home_row(lang)
         await self.show(update, t(lang, "policy"), [[InlineKeyboardButton(t(lang, "wipe_btn"), callback_data="w")], *last])
-
-    async def cmd_feedback(self, update, ctx):
-        text = argument(update)
-        if text:
-            return await self.send_feedback(update, ctx, text)
-        ctx.user_data["typing"] = "feedback"
-        await self.show(update, t(self.lang(update), "feedback_ask"))
-
-    async def send_feedback(self, update, ctx, text):
-        lang = self.lang(update)
-        ctx.user_data.pop("typing", None)
-        if not self.may_write(update.effective_user.id):
-            return await self.show(update, t(lang, "feedback_wait"), self.home_row(lang))
-        self.store.feedback(update.effective_user.id, text[:1500])
-        self.wake.set()
-        await self.show(update, t(lang, "feedback_done"), self.home_row(lang))
 
     async def cmd_cancel(self, update, ctx):
         ctx.user_data.clear()

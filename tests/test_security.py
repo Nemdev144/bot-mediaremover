@@ -9,10 +9,10 @@ import pytest
 
 from mrbot.bot import Bot
 from mrbot.commands import ADMIN_HELP, ADMIN_MENU
-from mrbot.store import CANCEL, DOING, DONE, MORE, QUOTE, REFUND, REFUNDED, WAIT, Store
+from mrbot.store import CANCEL, CHECK, DOING, DONE, MORE, QUOTE, REFUND, REFUNDED, WAIT, Store
 from tests.test_flow import ADMIN, GROUP, KH, KH2, run
 
-STATES = (QUOTE, WAIT, MORE, DOING, DONE, REFUND, REFUNDED, CANCEL)
+STATES = (QUOTE, WAIT, MORE, CHECK, DOING, DONE, REFUND, REFUNDED, CANCEL)
 ADMIN_ACTS = "take done redo no back unseen sug deal keep deny got v ask price reply up upd upw".split()
 OWN_ACTS = "o to m c T d dy x xx ok bid rq q g y s".split()
 SECRETS = ("Khách đã trả đủ", "Quản trị", "Thống kê", "Khách: ", "ID khách", "Bảng giá", GROUP)
@@ -75,6 +75,7 @@ def test_admin_commands_are_silent_for_customers(tmp_path):
             "#1001",
             "💬 Chờ báo giá",
             "💬 Đang trao đổi",
+            "📨 Chờ chốt",
             "🔧 Đang làm",
             "📊 Thống kê",
             "🛠 Đơn cần làm",
@@ -168,6 +169,6 @@ def test_notices_reach_only_the_right_person(tmp_path):
         w.store.money_in("t1", 1001, 5_000_000)
         with w.store.tx() as db:
             to = {(r["kind"], r["chat_id"]) for r in db.execute("SELECT * FROM outbox")}
-        assert to == {("user_paid", KH), ("admin_new", ADMIN)}, json.dumps(sorted(to))
+        assert to == {("user_checking", KH), ("admin_new", ADMIN)}, json.dumps(sorted(to))
 
     run(tmp_path, story)

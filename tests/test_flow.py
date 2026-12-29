@@ -216,13 +216,13 @@ def test_whole_order(tmp_path):
         assert "A:sug:1001:0:group" in await w.tap(ADMIN, "A:price:1001:0")
         assert "ALERT" in await w.tap(KH2, "o:1001")  # đơn của người khác
         await w.tap(ADMIN, "A:sug:1001:0:group")
-        assert "Đơn #1001: giá chốt 5.000.000đ" in w.seen(KH) and pay_code(1001) not in w.seen(KH)
+        assert "Đơn #1001: giá 5.000.000đ" in w.seen(KH) and pay_code(1001) not in w.seen(KH)
         assert pay_code(1001) in await w.tap(KH, "m:1001:bank")
         assert "Đang kiểm tra" in await w.tap(KH, "c:1001:bank:5000000")
         assert "cần kiểm tra" in w.seen(ADMIN)
         await w.tap(ADMIN, "A:ask:got:1001:5000000")
         out = await w.tap(ADMIN, "A:got:1001:5000000")
-        assert "5.000.000đ, đã trả đủ" in out and "đã trả đủ 5" not in w.seen(ADMIN) and GROUP in out and "Đã nhận đủ tiền" in w.seen(KH)
+        assert "5.000.000đ, đã trả đủ" in out and "đã trả đủ 5" not in w.seen(ADMIN) and GROUP in out and "đã được xác nhận" in w.seen(KH)
         assert "ALERT" in await w.tap(ADMIN, "A:got:1001:5000000")
         assert "1001" in await w.say(ADMIN, "/viec")
         assert w.store.order(1001).state == "doing" and "ALERT" in await w.tap(ADMIN, "A:take:1001")  # nút của bản trước
@@ -243,8 +243,6 @@ def test_part_payment_then_stop(tmp_path):
         assert "ALERT" in await w.tap(ADMIN, "A:price:1001:2")  # đã nhận tiền thì giá không đổi được nữa
         await w.tap(KH, "x:1001")
         assert "Chờ hoàn tiền" in await w.tap(KH, "xx:1001")
-        await w.say(KH, "Vietcombank 0011 NGUYEN A")
-        assert "Vietcombank 0011" in w.seen(ADMIN)
         await w.tap(ADMIN, "A:back:1001")
         assert "Đã hoàn 1.000.000đ" in w.seen(KH)
 
@@ -253,7 +251,7 @@ def test_part_payment_then_stop(tmp_path):
 
 def test_every_kind_of_link(tmp_path):
     async def story(w):
-        assert "chưa thấy link" in await w.say(KH, "xin chào")
+        assert "chỉ nhận link" in await w.say(KH, "xin chào")
         assert "trang chung" in await w.say(KH, "https://facebook.com/")
         assert w.store.of_user(KH) == []
         for link, name in (
@@ -267,7 +265,7 @@ def test_every_kind_of_link(tmp_path):
         assert await w.say(KH, "https://vt.tiktok.com/real/") and "TikTok · Video" in w.seen(ADMIN)
         assert w.store.order(1004).link.startswith("https://www.tiktok.com/@a/video")
         assert "Paste a new link" in await w.tap(KH, "l:en")
-        assert "In discussion" in await w.say(KH, "/orders")
+        assert "Awaiting price" in await w.say(KH, "/orders")
 
     run(tmp_path, story)
 
@@ -412,14 +410,8 @@ def test_customer_commands(tmp_path):
         assert "o:1001" in await w.say(KH, "/search 1001")
         assert "Không tìm thấy" in await w.say(KH2, "/search 1001")
         assert "Không tìm thấy" in await w.say(KH, "/search U<11")  # khách không tìm được theo khách khác
-        assert "viết góp ý" in await w.say(KH, "/feedback")
-        await w.say(KH, "bot <b>hay")
-        assert "bot &lt;b&gt;hay" in w.seen(ADMIN)
-        await w.say(KH2, "/feedback")
-        await w.say(KH2, "/cancel")
-        await w.say(KH2, "abc")
-        assert w.seen(ADMIN) == ""
-        assert '"f"' in await w.say(KH, "/support")
+        for text in ("/support", "/feedback"):
+            assert "nhắn thẳng admin" in await w.say(KH, text)
 
     run(tmp_path, story)
 
@@ -468,12 +460,14 @@ async def one_of_each(w):
     async def paid(name):
         oid = await new(name)
         assert w.store.money_in(name, oid, 5_000_000) == "paid"
+        assert name == "check" or w.store.approve(oid, ADMIN)
         return oid
 
     await new("wait")
     w.store.drop(await new("cancel"), KH)
     w.store.money_in("part", await new("part"), 1_000_000)
     w.store.claim(await new("claimed"), KH, "bank")
+    await paid("check")
     await paid("doing")
     done = await paid("done")
     w.store.finish(done, ADMIN)
@@ -532,10 +526,11 @@ def test_every_state_reads_well(tmp_path):
         ids = await one_of_each(w)
         want = {
             "quote": "Đã nhận link",
-            "wait": "giá chốt",
+            "wait": "Không làm",
             "cancel": "Đã huỷ",
             "part": "Còn thiếu <b>4.000.000đ",
             "claimed": "Đang kiểm tra tiền",
+            "check": "Đã trả, chờ xác nhận",
             "doing": "🔧 Xử lý",
             "done": "✅ Hoàn tất",
             "refund": "Chờ hoàn tiền",
@@ -553,7 +548,7 @@ def test_cancelled_order_reopens_when_money_arrives(tmp_path):
     async def story(w):
         await w.deal(KH, GROUP)
         assert "ALERT" in await w.tap(KH2, "d:1001")
-        assert "Giá đã chốt <b>5.000.000đ</b> sẽ mất" in await w.tap(KH, "d:1001") and "o:1001" in w.seen(KH)
+        assert "Đơn giá 5.000.000đ sẽ đóng lại" in await w.tap(KH, "d:1001") and "o:1001" in w.seen(KH)
         assert (
             "ALERT" in await w.tap(KH2, "dy:1001:1") and "ALERT" in await w.tap(KH, "dy:1001") and "ALERT" in await w.tap(KH, "dy:1001:0")
         )

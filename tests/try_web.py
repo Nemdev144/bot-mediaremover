@@ -46,6 +46,7 @@ async def main(folder):
                     oid = store.of_user(uid, 1)[0].id
                     store.quote(oid, 0, amount, eta, days, ADMIN)
                     store.money_in(f"hub:{oid}", oid, amount, f"MR{oid}")
+                    store.approve(oid, ADMIN)
                     store.finish(oid, ADMIN)
                     with store.tx() as db:
                         db.execute("UPDATE orders SET created=created-?, updated=updated-? WHERE id=?", (ago * DAY, ago * DAY, oid))

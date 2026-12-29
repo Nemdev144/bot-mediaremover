@@ -16,24 +16,24 @@ from pathlib import Path
 
 from .catalog import money
 
-DRAFT, QUOTE, WAIT, MORE, DOING, DONE, REFUND, REFUNDED, CANCEL = (
+DRAFT, QUOTE, WAIT, MORE, CHECK, DOING, DONE, REFUND, REFUNDED, CANCEL = (
     "draft",  # bản cũ, không tạo thêm nữa
-    "quote",  # đang trao đổi, chưa có giá
-    "wait",  # admin đã chốt giá, chờ khách trả tiền
+    "quote",  # chờ admin báo giá
+    "wait",  # admin đã báo giá, chờ khách trả tiền hoặc thôi
     "more",
-    "doing",  # đã nhận đủ tiền
+    "check",  # tiền đã vào đủ, chờ admin xác nhận
+    "doing",  # admin đã xác nhận tiền, đang làm
     "done",
     "refund",
     "refunded",
     "cancel",
 )
 UNPAID = (WAIT, MORE)
-OPEN = "('quote','wait','more','doing','refund')"
+OPEN = "('quote','wait','more','check','doing','refund')"
+PAYPAL = "hub:paypal:"  # đầu mã của khoản trả bằng PayPal
 BY_STARS = "Telegram Stars"  # nơi nhận hoàn tiền của đơn trả hết bằng sao
 DAY = 86400
 MAX_ORDERS = 40  # mỗi khách trong một giờ
-MAX_ASKS = 40  # số tin nhắn của mỗi khách trong một giờ
-TALK_TIME = 1800  # vừa trao đổi về một đơn thì tin kế tiếp thuộc đơn đó
 KEEP = 14 * DAY  # giữ link và tin nhắn bao lâu sau khi đơn đóng hoặc hết bảo hành
 # Cột thêm sau này, để dữ liệu của bản cũ vẫn mở được.
 NEW_COLUMNS = {
@@ -48,19 +48,20 @@ NEW_COLUMNS = {
     },
 }
 # Việc đang chờ admin: đơn đã trả tiền, tiền cần kiểm tra hoặc mới trả một phần, và đơn khách báo vẫn còn thấy mà chưa ai trả lời.
-TODO = """(state IN ('doing','refund') OR (state IN ('wait','more') AND (claimed<>'' OR paid>0)) OR (state='done' AND
+TODO = """(state IN ('check','doing','refund') OR (state IN ('wait','more') AND (claimed<>'' OR paid>0)) OR (state='done' AND
   (SELECT kind FROM events WHERE order_id=orders.id AND kind IN ('again','done','ok','reply') ORDER BY id DESC LIMIT 1)='again'))"""
 TABS = {  # các mục đơn trên web admin
     "talk": "(state='quote' OR (state IN ('wait','more') AND claimed='' AND paid=0))",
-    "doing": "(state='doing' OR (state IN ('wait','more') AND (claimed<>'' OR paid>0)) OR (state='done' AND asked>0))",
+    "check": "(state='check' OR (state IN ('wait','more') AND (claimed<>'' OR paid>0)))",
+    "doing": "(state='doing' OR (state='done' AND asked>0))",
     "refund": "state='refund'",
     "done": "state='done'",
     "closed": "state IN ('refunded','cancel')",
     "all": "state<>'draft'",
 }
-TALK = "(state='quote' OR (state='wait' AND paid=0 AND claimed=''))"  # đang trao đổi
+TALK = "(state='quote' OR (state='wait' AND paid=0 AND claimed=''))"  # chờ báo giá hoặc chờ khách quyết định
 # Mốc của đơn, giữ lại sau khi đã xoá link và chữ của khách để thống kê vẫn đúng.
-STEPS = "('new','doing','done','refund','refunded')"
+STEPS = "('new','check','doing','done','refund','refunded')"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, lang TEXT NOT NULL DEFAULT 'vi', name TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
   blocked INTEGER NOT NULL DEFAULT 0, seen REAL NOT NULL DEFAULT 0);
@@ -81,6 +82,7 @@ CREATE TABLE IF NOT EXISTS ratings(order_id INTEGER PRIMARY KEY, stars INTEGER N
 CREATE TABLE IF NOT EXISTS returns(id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL, amount INTEGER NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS cards(chat_id INTEGER NOT NULL, order_id INTEGER NOT NULL, message_id INTEGER NOT NULL, PRIMARY KEY(chat_id,order_id));
 CREATE TABLE IF NOT EXISTS logins(hash TEXT PRIMARY KEY, admin INTEGER NOT NULL, until REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS usdt(order_id INTEGER PRIMARY KEY, due INTEGER NOT NULL, amount TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS muted(user_id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, order_id INTEGER, who INTEGER, what TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, kind TEXT NOT NULL, order_id INTEGER, data TEXT NOT NULL DEFAULT '',
@@ -103,7 +105,7 @@ class Order(dict):
     @property
     def over(self):
         """Phần khách trả dư, hoặc tiền vào sau khi đã hoàn: cần trả lại."""
-        return max(0, self.owed - self.amount) if self.state in (DOING, DONE) else self.owed if self.state == REFUNDED else 0
+        return max(0, self.owed - self.amount) if self.state in (CHECK, DOING, DONE) else self.owed if self.state == REFUNDED else 0
 
 
 def _hash(code):
@@ -220,7 +222,7 @@ class Store:
         if not db.execute(f"UPDATE orders SET {cols} WHERE id=? AND state IN ({marks})", (*values.values(), oid, *states)).rowcount:
             return None
         db.execute("INSERT INTO log(order_id,who,what,at) VALUES(?,?,?,?)", (oid, who, what, time.time()))
-        if values.get("state") in (DOING, DONE, REFUND, REFUNDED) and values["state"] != before.state:
+        if values.get("state") in (CHECK, DOING, DONE, REFUND, REFUNDED) and values["state"] != before.state:
             self._event(db, oid, values["state"])
         return self._get(db, oid)
 
@@ -270,7 +272,7 @@ class Store:
     # ----- chốt giá. `v` là lần chốt mà người bấm đang nhìn thấy.
 
     def quote(self, oid, v, amount, eta, days, who, key=None):
-        """Admin chốt giá, hoặc chốt lại khi khách chưa trả đồng nào. Khách trả tiền là đồng ý."""
+        """Admin gửi giá, hoặc sửa giá khi khách chưa trả đồng nào. Khách trả tiền là đồng ý."""
         with self.tx() as db:
             order = self._get(db, oid)
             if not order or order.v != v or order.paid or order.claimed or amount <= 0:
@@ -283,12 +285,12 @@ class Store:
             return order
 
     def deny(self, oid, v, who):
-        """Hai bên không chốt được."""
+        """Admin không nhận đơn."""
         with self.tx() as db:
             order = self._get(db, oid)
             if not order or order.v != v or order.paid or order.claimed:
                 return None
-            order = self._move(db, oid, (QUOTE, WAIT), who, "không chốt", state=CANCEL, asked=0, v=v + 1)
+            order = self._move(db, oid, (QUOTE, WAIT), who, "không nhận đơn", state=CANCEL, asked=0, v=v + 1)
             if order:
                 self._tell(db, "user_denied", order)
             return order
@@ -297,8 +299,8 @@ class Store:
         """Báo admin một lần cho mỗi lượt khách chờ trả lời quá lâu."""
         with self.tx() as db:
             rows = db.execute(
-                "SELECT id FROM orders WHERE asked>0 AND asked<? AND NOT EXISTS "
-                "(SELECT 1 FROM events WHERE order_id=orders.id AND kind='slow' AND at>=orders.asked) ORDER BY asked",
+                "SELECT id FROM (SELECT id, CASE WHEN state='check' THEN updated ELSE asked END AS since FROM orders) o WHERE since>0 AND since<? "
+                "AND NOT EXISTS (SELECT 1 FROM events WHERE order_id=o.id AND kind='slow' AND at>=o.since) ORDER BY since",
                 (time.time() - after,),
             ).fetchall()
             for row in rows:
@@ -375,6 +377,16 @@ class Store:
                 self._tell(db, "admin_claim", order, admins=True)
             return order
 
+    def set_usdt(self, oid, due, amount):
+        with self.tx() as db:
+            db.execute("INSERT OR REPLACE INTO usdt VALUES(?,?,?)", (oid, due, amount))
+
+    def usdt_of(self, oid, due):
+        """Số USDT đã báo khách cho đúng số tiền còn thiếu này, trống nếu chưa báo."""
+        with self.tx() as db:
+            row = db.execute("SELECT amount FROM usdt WHERE order_id=? AND due=?", (oid, due)).fetchone()
+            return row["amount"] if row else ""
+
     def unclaim(self, oid, who):
         with self.tx() as db:
             order = self._get(db, oid)
@@ -402,7 +414,13 @@ class Store:
             if hand:
                 db.execute("UPDATE payments SET tx=?, content=? WHERE tx=?", (tx, content[:200], hand["tx"]))
                 words = "Bạn đã xác nhận tay khoản này nên bot không cộng thêm. Nếu khách chuyển hai lần, bạn xem lại sao kê."
-                self._tell(db, "admin_note", order, f"ℹ️ Ngân hàng vừa báo {money(amount)} cho đơn #{oid}. {words}", admins=True)
+                self._tell(
+                    db,
+                    "admin_note",
+                    order,
+                    f"ℹ️ {'PayPal' if tx.startswith(PAYPAL) else 'Ngân hàng'} vừa báo {money(amount)} cho đơn #{oid}. {words}",
+                    admins=True,
+                )
                 return "matched"
         known = order if order and order.amount else None  # chưa có giá thì chưa ghi tiền vào đơn được
         row = db.execute(
@@ -448,18 +466,34 @@ class Store:
             self._tell(db, "user_short", order, str(amount))
             self._tell(db, "admin_short", order, str(amount), admins=True, by=who)
             return "short"
-        order = self._move(db, order.id, payable, who, f"tiền vào {amount}, đủ", paid=paid, claimed="", v=order.v + 1, state=DOING)
-        self._tell(db, "user_paid", order)
+        order = self._move(
+            db, order.id, payable, who, f"tiền vào {amount}, đủ", paid=paid, claimed="", v=order.v + 1, state=DOING if who else CHECK
+        )
+        self._tell(db, "user_paid" if who else "user_checking", order)
         self._tell(db, "admin_new", order, admins=True, by=who)
         return "paid"
 
     def confirm_money(self, oid, left, who):
         """Admin xác nhận đã nhận đủ phần còn thiếu. `left` là số admin nhìn thấy lúc bấm."""
-        order = self.order(oid)
-        if not order or order.state not in UNPAID or left <= 0 or order.left != left:
-            return None
-        # Mã gồm số tiền đã có, nên hai admin cùng bấm chỉ tính một lần.
-        return self.money_in(f"tay:{oid}:{order.paid}:{order.amount}", oid, left, "admin xác nhận", who) == "paid" or None
+        with self.tx() as db:
+            order = self._get(db, oid)
+            if order and order.state == CHECK and who:
+                return self._approve(db, oid, who)
+            if not order or order.state not in UNPAID or left <= 0 or order.left != left:
+                return None
+            # Mã gồm số tiền đã có, nên hai admin cùng bấm chỉ tính một lần.
+            return self._money(db, f"tay:{oid}:{order.paid}:{order.amount}", oid, left, "admin xác nhận", who) == "paid" or None
+
+    def approve(self, oid, who):
+        """Tiền đã vào đủ, admin xác nhận thì đơn mới bắt đầu làm."""
+        with self.tx() as db:
+            return self._approve(db, oid, who)
+
+    def _approve(self, db, oid, who):
+        order = self._move(db, oid, (CHECK,), who, "xác nhận tiền, lên đơn", state=DOING)
+        if order:
+            self._tell(db, "user_paid", order)
+        return order
 
     def finish(self, oid, who):
         with self.tx() as db:
@@ -480,7 +514,7 @@ class Store:
 
     def refuse(self, oid, who):
         with self.tx() as db:
-            order = self._move(db, oid, (DOING,), who, "không làm được", state=REFUND, asked=0)
+            order = self._move(db, oid, (CHECK, DOING), who, "không làm được", state=REFUND, asked=0)
             if order:
                 self._tell(db, "user_failed", self._stars_back(db, order))
             return order
@@ -562,32 +596,16 @@ class Store:
             return [
                 _order(r)
                 for r in db.execute(
-                    f"SELECT * FROM orders WHERE {TODO} ORDER BY id LIMIT ? OFFSET ?",
+                    f"SELECT * FROM orders WHERE {TODO} ORDER BY state='check' DESC, id LIMIT ? OFFSET ?",
                     (limit, skip),
                 )
             ]
 
     def quotes(self, limit=40, skip=0):
-        """Đơn đang trao đổi hoặc đã chốt mà chưa trả tiền; khách chờ trả lời lâu nhất đứng trước."""
+        """Đơn chờ báo giá hoặc đã có giá mà khách chưa trả; khách chờ trả lời lâu nhất đứng trước."""
         with self.tx() as db:
             sql = f"SELECT * FROM orders WHERE {TALK} ORDER BY asked=0, asked, id LIMIT ? OFFSET ?"
             return [_order(r) for r in db.execute(sql, (limit, skip))]
-
-    def talking(self, uid):
-        """Đơn khách vừa trao đổi. None nếu không rõ là đơn nào: nói về hai đơn cùng lúc, hoặc vừa gửi thêm link mới."""
-        since = time.time() - TALK_TIME
-        with self.tx() as db:
-            rows = db.execute(
-                "SELECT e.order_id AS id, max(e.at) AS at FROM events e JOIN orders o ON o.id=e.order_id "
-                f"WHERE o.user_id=? AND o.state IN {OPEN} AND e.kind IN ('ask','reply') AND e.at>? GROUP BY e.order_id",
-                (uid, since),
-            ).fetchall()
-            if len(rows) != 1:
-                return None
-            newer = db.execute(
-                "SELECT 1 FROM orders WHERE user_id=? AND id<>? AND created>?", (uid, rows[0]["id"], rows[0]["at"])
-            ).fetchone()
-            return None if newer else self._get(db, rows[0]["id"])
 
     def recent(self, limit=30, skip=0):
         with self.tx() as db:
@@ -634,24 +652,6 @@ class Store:
             marks = ",".join("?" * len(kinds))
             rows = db.execute(f"SELECT * FROM events WHERE order_id=? AND kind IN ({marks}) ORDER BY id DESC LIMIT ?", (oid, *kinds, limit))
             return [dict(r) for r in rows][::-1]
-
-    def ask(self, oid, uid, text):
-        """Câu hỏi của khách; None nếu hỏi quá dày."""
-        with self.tx() as db:
-            order = self._get(db, oid)
-            if not order or order.user_id != uid or order.state == DRAFT:
-                return None
-            recent = db.execute(
-                "SELECT count(*) FROM events e JOIN orders o ON o.id=e.order_id WHERE o.user_id=? AND e.kind='ask' AND e.at>?",
-                (uid, time.time() - 3600),
-            ).fetchone()[0]
-            if recent >= MAX_ASKS:
-                return None
-            self._event(db, oid, "ask", text)
-            self._touch(db, oid)
-            self._waits(db, oid)
-            self._tell(db, "admin_ask", order, text, admins=True)
-            return order
 
     def reply(self, oid, who, text):
         with self.tx() as db:
@@ -809,7 +809,6 @@ class Store:
         """Khách yêu cầu xoá ngay: dọn mọi đơn đã đóng, trả về số đơn còn đang mở (được giữ lại)."""
         with self.tx() as db:
             db.execute("DELETE FROM orders WHERE user_id=? AND state='draft'", (uid,))
-            self._drop_words(db, uid)
             db.execute(
                 "UPDATE orders SET state='cancel', asked=0, v=v+1 WHERE user_id=? AND state IN ('quote','wait') AND paid=0 AND claimed=''",
                 (uid,),
@@ -844,16 +843,6 @@ class Store:
     def block(self, uid, blocked):
         with self.tx() as db:
             db.execute("UPDATE users SET blocked=? WHERE id=?", (int(blocked), uid))
-            if blocked:  # tin dồn của người này không được xếp trước đơn của khách khác
-                self._drop_words(db, uid)
-                db.execute("DELETE FROM outbox WHERE kind='admin_ask' AND order_id IN (SELECT id FROM orders WHERE user_id=?)", (uid,))
-
-    @staticmethod
-    def _drop_words(db, uid):
-        """Bỏ các tin nhắn chung của khách còn nằm trong hàng chờ gửi admin."""
-        for row in db.execute("SELECT id, data FROM outbox WHERE kind='admin_feedback'").fetchall():
-            if json.loads(row["data"])[0] == uid:
-                db.execute("DELETE FROM outbox WHERE id=?", (row["id"],))
 
     def is_blocked(self, uid):
         with self.tx() as db:
@@ -879,10 +868,6 @@ class Store:
                 return False
             db.execute("INSERT INTO outbox(chat_id,kind,data) VALUES(?,'user_say',?)", (uid, text))
             return True
-
-    def feedback(self, uid, text):
-        with self.tx() as db:
-            self._tell(db, "admin_feedback", data=json.dumps([uid, text]), admins=True)
 
     def stats(self):
         now = time.time()
@@ -979,8 +964,20 @@ class Store:
             rows = db.execute("SELECT tx, amount, content, at FROM payments WHERE order_id=? ORDER BY at", (oid,)).fetchall()
             how = {"hub": "Ngân hàng báo", "tay": "Admin xác nhận tay", "stars": "Telegram Stars"}
             return [
-                {"how": how.get(r["tx"].split(":")[0], "Khác"), "amount": r["amount"], "content": r["content"], "at": r["at"]} for r in rows
+                {
+                    "how": "PayPal" if r["tx"].startswith(PAYPAL) else how.get(r["tx"].split(":")[0], "Khác"),
+                    "amount": r["amount"],
+                    "content": r["content"],
+                    "at": r["at"],
+                }
+                for r in rows
             ]
+
+    def paypal_of(self, oid):
+        """Các khoản PayPal của một đơn: số khách trả và mã để tìm trong PayPal."""
+        with self.tx() as db:
+            rows = db.execute("SELECT tx, content FROM payments WHERE order_id=? AND tx LIKE ? ORDER BY at", (oid, PAYPAL + "%")).fetchall()
+            return [{"id": r["tx"][len(PAYPAL) :], "usd": r["content"].rpartition(" · ")[2]} for r in rows]
 
     def browse(self, tab, text, limit, skip):
         """(đơn, tổng số) của một mục trên web, tìm theo số đơn, link hoặc tên khách."""
@@ -1006,11 +1003,11 @@ class Store:
         """Những gì đang chờ admin."""
         wants = {
             "waiting": f"asked>0 AND state IN {OPEN} ORDER BY asked",
-            "claimed": "claimed<>'' AND state IN ('wait','more') ORDER BY updated",
+            "claimed": "(state='check' OR (claimed<>'' AND state IN ('wait','more'))) ORDER BY updated",
             "refund": "state='refund' ORDER BY updated",
             "again": "state='done' AND asked>0 ORDER BY asked",
             "doing": "state='doing' ORDER BY id",
-            "over": "(state IN ('doing','done') AND paid-back>amount) OR (state='refunded' AND paid>back) ORDER BY id",
+            "over": "(state IN ('check','doing','done') AND paid-back>amount) OR (state='refunded' AND paid>back) ORDER BY id",
         }
         with self.tx() as db:
             found = {k: [_order(r) for r in db.execute(f"SELECT * FROM orders WHERE {sql} LIMIT 100")] for k, sql in wants.items()}
@@ -1054,6 +1051,7 @@ class Store:
                     "count(*) AS n, coalesce(sum(claimed<>''),0) AS claimed, coalesce(sum(amount-paid),0) AS money "
                     "FROM orders WHERE state IN ('wait','more')"
                 ),
+                "check": one("count(*) AS n, coalesce(sum(amount),0) AS money FROM orders WHERE state='check'"),
                 "doing": one("count(*) AS n, coalesce(sum(amount),0) AS money FROM orders WHERE state='doing'"),
                 "refund": one("count(*) AS n, coalesce(sum(paid-back),0) AS money FROM orders WHERE state='refund'"),
             }

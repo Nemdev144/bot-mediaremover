@@ -27,7 +27,8 @@ def shift(w, days, order=1001):
 async def done(w, days=30):
     await w.deal(KH, GROUP, days=days)
     w.store.money_in("t", 1001, 5_000_000, "noi dung ngan hang")
-    w.store.ask(1001, KH, "chuyện riêng")
+    w.store.approve(1001, ADMIN)
+    w.store.reply(1001, ADMIN, "chuyện riêng")
     w.store.finish(1001, ADMIN)
     w.tg.calls.clear()
     await w.bot.flush()
@@ -146,8 +147,7 @@ def test_data_is_deleted_14_days_after_the_warranty(tmp_path):
         assert "đã xoá theo thời hạn" in await w.tap(ADMIN, "A:v:1001") and "A:redo" not in w.seen(ADMIN)
         assert "ALERT" in await w.tap(KH, "g:1001")
         assert "#1001" in await w.say(KH, "/don")
-        await w.tap(KH, "q:1001")
-        assert "Đã gửi" in await w.say(KH, "hỏi thêm")  # câu hỏi mới cũng được dọn sau
+        w.store.reply(1001, ADMIN, "nhắn thêm")  # tin gửi sau cũng được dọn
         shift(w, 15)
         assert w.store.clean() == 1
 
@@ -160,7 +160,7 @@ def test_open_money_and_work_are_never_deleted(tmp_path):
         with w.store.tx() as db:
             db.execute("UPDATE orders SET updated=updated-100*86400")
         w.store.clean()
-        for name in ("part", "claimed", "doing", "refund"):
+        for name in ("part", "claimed", "check", "doing", "refund"):
             assert w.store.order(ids[name]).link, name
         for name in ("cancel", "done", "refunded", "wait"):
             assert not w.store.order(ids[name]).link, name
@@ -248,7 +248,6 @@ def test_many_people_at_once(tmp_path):
             lambda: store.quote(oid, v, r.choice((4_000_000, 5_000_000)), "", 30, ADMIN),
             lambda: store.quote(oid, v, 5_000_000, "", 30, ADMIN),
             lambda: store.deny(oid, v, ADMIN) if r.random() < 0.2 else None,
-            lambda: store.ask(oid, uid, "hỏi"),
             lambda: store.reply(oid, ADMIN, "trả lời"),
             lambda: store.star_paid(f"s{r.randrange(40)}", oid, uid, 10, store.order(oid).left or 1),
             lambda: store.money_in(f"{r.randrange(40)}", oid, 2_500_000),

@@ -1,4 +1,4 @@
-"""Chăm khách trong từng đơn: trao đổi, báo xong, đánh giá, nhắc thanh toán."""
+"""Chăm khách trong từng đơn: hỏi đáp, báo xong, đánh giá, nhắc thanh toán."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from telegram import InlineKeyboardButton
 from .catalog import money
 from .deal import MAX_WORDS, PRICE
 from .links import find_links
-from .store import DONE, DRAFT, QUOTE, REFUND, WAIT
+from .store import DONE, REFUND, WAIT
 from .tap import answer
 from .texts import t, warranty_until
 
@@ -22,7 +22,7 @@ LATE_REFUND = 8 * 3600
 DUE_SOON = 24 * 3600
 REMIND_HOURS = range(8, 21)  # giờ Việt Nam
 # Việc đang chờ người dùng gõ chữ; các việc nhập giá của admin nằm ở bot.py.
-ASK, RATE, REPLY, SAY, GIVE = "ask", "rate", "reply", "say", "give"
+RATE, REPLY, GIVE = "rate", "reply", "give"
 
 
 def short(text, limit=200):
@@ -54,16 +54,18 @@ class Care:
 
     def timeline(self, order, lang):
         lines = []
-        for e in self.store.events(order.id, ("new", "doing", "done", "ok", "refund", "refunded"), 6):
+        for e in self.store.events(order.id, ("new", "check", "doing", "done", "ok", "refund", "refunded"), 6):
             lines.append(f"🕐 {time.strftime('%H:%M %d/%m', time.gmtime(e['at'] + 7 * 3600))} · {t(lang, 'ev_' + e['kind'])}")
         return "\n\n" + "\n".join(lines) if lines else ""
 
     def talk(self, order):
-        """Mấy câu trao đổi gần nhất, cho admin; câu khách vừa nhắn được in đậm."""
+        """Mấy câu nhắn gần nhất, cho admin; câu khách vừa nhắn được in đậm."""
         found, lines = self.store.events(order.id, ("ask", "reply", "again", "quote"), 7), []
+        if all(e["kind"] == "quote" for e in found):  # giá đã có ở dòng tiền
+            found = []
         for n, e in enumerate(found, 1):
             if e["kind"] == "quote":
-                lines.append(f"🤝 Bạn chốt {money(int(e['text']))}")
+                lines.append(f"💰 Bạn báo giá {money(int(e['text']))}")
                 continue
             mine, last = e["kind"] == "reply", n == len(found)
             words = escape(short(e["text"], MAX_WORDS if last else 200))
@@ -73,34 +75,19 @@ class Care:
         lines += [f"⭐ Khách chấm {stars}/5"] if stars else []
         return ["", *lines] if lines else []
 
-    def unanswered(self, order, words):
-        """Mọi câu khách nhắn từ lần admin trả lời gần nhất, vì thẻ mới thay thẻ cũ."""
-        said = []
-        for e in self.store.events(order.id, ("ask", "reply", "quote"), 8):
-            said = [] if e["kind"] != "ask" else [*said, e["text"]]
-        said = said or [words]
-        return "\n".join(f"“{escape(short(x, MAX_WORDS if n == len(said) else 250))}”" for n, x in enumerate(said, 1))
-
-    def ask_button(self, order, lang):
-        return key(t(lang, "ask_btn"), f"q:{order.id}")
-
     # ----- khách bấm nút
 
     async def care_button(self, update, ctx, lang, act, arg, order):
         """Trả về False nếu nút đã cũ."""
         query, uid = update.callback_query, update.effective_user.id
-        if act == "q":
-            if order.state == DRAFT:
-                return False
-            await answer(query)
-            ctx.user_data["typing"] = {"do": ASK, "id": order.id}
-            await self.show_new(update, t(lang, "ask_how", id=order.id), [[key(t(lang, "back"), f"o:{order.id}")]])
-        elif act == "g":
+        if act == "g":
             if not self.store.again(order.id, uid):
                 return False
             await answer(query)
             self.wake.set()
-            await self.show_new(update, t(lang, "again_sent", id=order.id), [[self.ask_button(order, lang)]])
+            await self.show_new(
+                update, t(lang, "again_sent", id=order.id), [[*self.contact(lang, order.id), key(t(lang, "home_btn"), "h")]]
+            )
         elif act == "y":
             order = self.store.confirm(order.id, uid)
             if not order:
@@ -147,9 +134,7 @@ class Care:
             ctx.user_data["typing"] = task
             await self.show(update, t(lang, "too_long", n=f"{MAX_WORDS:,}".replace(",", ".")))
             return True
-        if do == ASK:
-            await self.deliver(update, self.store.order(oid, uid), text, lang, named=True)
-        elif do == RATE:
+        if do == RATE:
             order = self.store.rate_words(oid, uid, text)
             self.wake.set()
             await self.show(update, t(lang, "rate_sent" if order else "old"), [[key(t(lang, "home_btn"), "h")]])
@@ -162,12 +147,8 @@ class Care:
             else:
                 await self.show(
                     update,
-                    "Chưa gắn được: không có đơn này, đơn chưa có giá, hoặc khoản này đã gắn rồi. Đơn chưa có giá thì chốt giá trước.",
+                    "Chưa gắn được: không có đơn này, đơn chưa có giá, hoặc khoản này đã gắn rồi. Đơn chưa có giá thì báo giá trước.",
                 )
-        elif do == SAY and self.is_admin(update):
-            ok = self.store.say_to(oid, text)
-            self.wake.set()
-            await self.show(update, "✅ Đã gửi cho khách." if ok else "Khách này không còn trong bot hoặc đang bị chặn.")
         elif self.is_admin(update):
             await self.reply_to(update, oid, text)
         return True
@@ -183,7 +164,11 @@ class Care:
         query = update.callback_query
         await answer(query)
         ctx.user_data["typing"] = {"do": REPLY, "id": oid}
-        await self.show_new(update, f"✍️ Viết cho khách của đơn #{oid}. Gõ /cancel để bỏ.", [[key("‹ Quay lại", f"A:v:{oid}")]])
+        await self.show_new(
+            update,
+            f"✍️ Viết tin gửi khách của đơn #{oid}. Khách trả lời thì nhắn thẳng tài khoản admin. Gõ /cancel để bỏ.",
+            [[key("‹ Quay lại", f"A:v:{oid}")]],
+        )
 
     # ----- tin nhắn gửi đi
 
@@ -193,32 +178,25 @@ class Care:
         if kind.startswith("admin_"):
             user = self.store.user(order.user_id)
             head = f"👤 {escape(short(user['name'] or 'Khách', 60))} · {self.name(order)}\n\n"
-            if kind == "admin_ask":
-                if order.state == QUOTE:
-                    return self.card(order)
-                text = f"💬 <b>Khách hỏi đơn #{i} · {self.state(order)[2:].strip()}</b>\n\n{self.unanswered(order, data)}\n\n"
-                text += f"🔗 {escape(short(order.link, 300)) or '(đã xoá)'}\n👤 {self.who(order)}"
-            elif kind == "admin_late":
+            if kind == "admin_late":
                 text = f"⏰ <b>Đơn #{i}: khách chờ hoàn tiền đã hơn {LATE_REFUND // 3600} giờ</b>\n{head}Cần hoàn <b>{money(order.owed)}</b>. Trả rồi thì mở đơn, bấm “Đã hoàn tiền”."
             elif kind == "admin_again":
                 text = f"⚠️ <b>Đơn #{i}: khách báo nội dung vẫn còn hoặc hiện lại</b>\n{head}{warranty_until('vi', order).lstrip()}\n🔗 {escape(short(order.link, 1000))}"
             else:
                 stars, words = json.loads(data)
                 text = f"{'⚠️' if stars <= 3 else '⭐'} <b>Đơn #{i} được {stars} ⭐</b>\n{head}{escape(words)}"
-            return text, [[key("↩️ Trả lời", f"A:reply:{i}"), key("🧾 Mở đơn", f"A:v:{i}")]]
+            return text, [[key("✉️ Gửi tin cho khách", f"A:reply:{i}"), key("🧾 Mở đơn", f"A:v:{i}")]]
         lang = self.store.user(order.user_id)["lang"]
         view = key(t(lang, "view_btn"), f"o:{i}")
         if kind == "user_reply":
-            if [o.id for o in self.store.open_of(order.user_id)] == [i]:  # chỉ có một đơn đang mở: khách nhắn thẳng vào khung chat
-                return "💬 " + escape(data), []
-            return t(lang, kind, id=i, words=escape(data)), [[key(t(lang, "answer_btn"), f"q:{i}"), view]]
+            return t(lang, kind, id=i, words=escape(data)), [[*self.contact(lang, i), view]]
         if kind == "user_failed":
             return (
                 None
                 if order.state != REFUND
                 else (
                     t(lang, kind, id=i, paid=money(order.owed), payout=self.payout(order, lang)),
-                    [[self.refund_button(order, lang)], [view]],
+                    [self.refund_button(order, lang), [view]],
                 )
             )
         if kind == "user_done":
@@ -265,5 +243,5 @@ class Care:
 
 
 CARE_KINDS = {
-    "admin_ask", "admin_again", "admin_rate", "admin_late", "user_reply", "user_failed", "user_done", "user_rate", "user_remind",
+    "admin_again", "admin_rate", "admin_late", "user_reply", "user_failed", "user_done", "user_rate", "user_remind",
 }  # fmt: skip

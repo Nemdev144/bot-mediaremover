@@ -107,7 +107,10 @@ def handle(cfg, store, body):
         return 200, "sandbox ignored"
     if str(data.get("currency") or "VND").upper() != "VND":
         return 422, "currency"
-    return 200, store.money_in("hub:" + tx, order_from_code(data.get("code")), amount, str(data.get("content") or ""))
+    content = str(data.get("content") or "")
+    if tx.startswith("paypal:"):
+        content += " · " + str(data.get("amount_paid") or "PayPal")  # số khách thật sự trả, để lúc hoàn tiền còn đối chiếu
+    return 200, store.money_in("hub:" + tx, order_from_code(data.get("code")), amount, content)
 
 
 class Receiver:

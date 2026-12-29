@@ -16,7 +16,7 @@ def calls(w, name):
 def test_choose_stars_and_pay(tmp_path):
     async def story(w):
         out = await w.deal(KH, GROUP)
-        assert "giá chốt 5.000.000đ" in out and "⭐ 14.800 sao" in out and "m:1001:bank" in out and "m:1001:usdt" in out
+        assert "giá 5.000.000đ" in out and "⭐ 14.800 sao" in out and "m:1001:bank" in out and "m:1001:usdt" in out
         assert "Số tài khoản" not in out
         assert "Số tài khoản" in await w.tap(KH, "m:1001:bank") and "o:1001" in w.seen(KH)
         await w.tap(KH, "m:1001:stars")
@@ -27,7 +27,7 @@ def test_choose_stars_and_pay(tmp_path):
         assert not await w.pay_stars(KH, PAY, 10)
         assert not await w.pay_stars(KH, "la", 14800)
         assert await w.pay_stars(KH, PAY, 14800)
-        assert "Đã nhận đủ tiền" in w.seen(KH) and "Khách đã trả đủ 5.000.000đ" in w.seen(ADMIN) and "14.800 sao" in w.seen(ADMIN)
+        assert "Admin đang xác nhận" in w.seen(KH) and "Khách đã trả đủ 5.000.000đ" in w.seen(ADMIN) and "14.800 sao" in w.seen(ADMIN)
         await w.stars_taken(KH, PAY, 14800)  # Telegram báo lại lần nữa
         assert w.store.order(1001).paid == 5_000_000 and not calls(w, "refundStarPayment") and w.seen(ADMIN) == ""
         assert not await w.pay_stars(KH, PAY, 14800, "c2")
@@ -116,7 +116,7 @@ def test_blocked_customer_who_already_paid(tmp_path):
         await w.deal(KH, GROUP)
         w.store.block(KH, True)
         await w.stars_taken(KH, PAY, 14800)
-        assert w.store.order(1001).state == "doing"
+        assert w.store.order(1001).state == "check"
 
     run(tmp_path, story, **CFG)
 

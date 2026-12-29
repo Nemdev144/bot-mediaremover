@@ -10,6 +10,7 @@ from mrbot.store import WAIT
 async def doing(w):
     await w.deal(KH, GROUP)
     w.store.money_in("t", 1001, 5_000_000)
+    w.store.approve(1001, ADMIN)
     await w.bot.flush()
 
 
@@ -19,44 +20,22 @@ def later(w, seconds):
         db.execute("UPDATE orders SET updated=updated-?", (seconds,))
 
 
-def test_question_and_answer(tmp_path):
+def test_questions_go_straight_to_the_admin(tmp_path):
     async def story(w):
         await doing(w)
-        assert "ALERT" in await w.tap(KH2, "q:1001")
-        assert "câu hỏi về đơn #1001" in await w.tap(KH, "q:1001")
-        assert "Đã gửi" in await w.say(KH, "Khi nào <xong>? xem https://a.vn/b nhé")
-        out = w.seen(ADMIN)
-        assert "Khách hỏi đơn #1001" in out and "&lt;xong&gt;" in out and "A:reply:1001" in out
-        await w.tap(ADMIN, "A:reply:1001")
-        assert "Đã gửi khách" in await w.say(ADMIN, "Dự kiến 3 ngày")
-        assert "💬 Dự kiến 3 ngày" in w.seen(KH)
-        assert str(ADMIN) not in w.seen(KH)
-        card = await w.tap(ADMIN, "A:v:1001")
-        assert "Khách: Khi nào" in card and "Bạn: Dự kiến" in card
-        # Đang viết dở mà bấm nút khác thì link gửi sau đó là đơn mới, không phải câu hỏi.
-        await w.tap(KH, "q:1001")
-        await w.tap(KH, "ol:0")
-        assert "đơn #1002" in await w.say(KH, GROUP + "9")
-        await w.tap(KH, "q:1001")
-        await w.say(KH, "/cancel")
-        await w.say(KH, "thôi")
-        assert "Khách hỏi" not in w.seen(ADMIN)
-        await w.tap(KH, "q:1001")
-        assert "tối đa 1.500" in await w.say(KH, "a" * 1501)
-        assert "Đã gửi" in await w.say(KH, "ngắn")
+        assert "t.me/hotro?text=" in await w.tap(KH, "o:1001") and "1001" in w.seen(KH).split("?text=")[1]
+        # Bot không chuyển lời giữa hai bên: khách gõ chữ thì được chỉ sang admin.
+        assert "nhắn thẳng admin" in await w.say(KH, "khi nào xong?") and "t.me/hotro" in w.seen(KH)
+        assert w.seen(ADMIN) == "" and not w.store.events(1001, ("ask",), 9)
+        for old in ("q:1001", "f", "to:1001"):  # nút hỏi đáp của bản trước
+            assert "t.me/hotro" in await w.tap(KH, old), old
+        # Admin vẫn gửi tin được, khách muốn trả lời thì mở thẳng Telegram của admin.
+        assert "nhắn thẳng tài khoản admin" in await w.tap(ADMIN, "A:reply:1001")
+        assert "Đã gửi khách" in await w.say(ADMIN, "Dự kiến <3> ngày")
+        assert "Dự kiến &lt;3&gt; ngày" in w.seen(KH) and "t.me/hotro" in w.seen(KH) and str(ADMIN) not in w.seen(KH)
+        assert "Bạn: Dự kiến" in w.seen(ADMIN) or "Bạn: Dự kiến" in await w.tap(ADMIN, "A:v:1001")
 
-    run(tmp_path, story)
-
-
-def test_too_many_questions(tmp_path):
-    async def story(w):
-        await doing(w)
-        for i in range(40):
-            assert w.store.ask(1001, KH, str(i))
-        await w.tap(KH, "q:1001")
-        assert "chờ một chút" in await w.say(KH, "nữa")
-
-    run(tmp_path, story)
+    run(tmp_path, story, support="@hotro")
 
 
 def test_done_still_visible_and_redo(tmp_path):
@@ -123,7 +102,7 @@ def test_payment_reminder(tmp_path):
         await w.deal(KH, GROUP + "2")
         later(w, 3 * 3600 + 5)
         out = await nudge()
-        assert "Đơn #1002 vẫn đang chờ" in out and "#1001" not in out  # nhiều đơn chỉ nhắc một
+        assert "Đơn #1002 đang chờ bạn quyết định" in out and "#1001" not in out  # nhiều đơn chỉ nhắc một
         assert "mu:1" in buttons_in(w, KH)
         assert await nudge() == ""
         assert "không nhắc" in await w.tap(KH, "mu:1")
@@ -156,7 +135,7 @@ def test_one_broken_notice_does_not_block_the_rest(tmp_path):
         w.tg.calls.clear()
         w.store.money_in("t", 1001, 5_000_000)
         await w.bot.flush()
-        assert "Đã nhận đủ tiền" in w.seen(KH)
+        assert "Tiền đơn #1001 đã vào" in w.seen(KH)
 
     run(tmp_path, story)
 

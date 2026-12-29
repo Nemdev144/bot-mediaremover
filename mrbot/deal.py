@@ -1,4 +1,4 @@
-"""Khách gửi link, hai bên nhắn qua lại, admin chốt giá, khách trả tiền là đồng ý."""
+"""Khách gửi link, admin gửi một giá cố định, khách trả tiền là đồng ý, không thì thôi."""
 
 from __future__ import annotations
 
@@ -9,19 +9,16 @@ import time
 from html import escape
 
 from telegram import InlineKeyboardButton
-from telegram.error import TelegramError
 
 from .catalog import FOREVER, PLATFORMS, money, parse_price, plain, type_name
 from .links import Found, find_links, recognise
 from .opener import identify
 from .stars import star_price, star_text
-from .store import DONE, MAX_ASKS, QUOTE, UNPAID
-from .tap import answer
+from .store import CHECK, DONE, QUOTE, UNPAID
 from .texts import eta, t, warranty
 
 MAX_WORDS = 1500
 PRICE = "price"  # việc đang chờ gõ chữ
-PROMISE = 30 * 60  # thời gian hứa với khách
 SLOW_REPLY = 15 * 60  # nhắc admin khi còn kịp
 MAX_LINKS = 10
 LOOK_TIME = 8
@@ -58,7 +55,7 @@ class Deal:
         """Mỗi link là một đơn chờ báo giá; phần chữ viết kèm được chuyển cho admin."""
         uid, links = update.effective_user.id, find_links(text)
         if not links:
-            return await self.loose_words(update, ctx, uid, text, lang)
+            return await self.say(update, lang, "no_link")
         words = text
         for link in links:
             words = words.replace(link, " ")
@@ -96,8 +93,6 @@ class Deal:
             order, old = self.store.add(uid, self.accept(one), words)
             if order:
                 added.append((order, old))
-                if old and words:
-                    self.store.ask(order.id, uid, words)
             else:
                 many = True
         self.wake.set()
@@ -134,62 +129,6 @@ class Deal:
         yes = key(t(lang, "yes_drop"), f"dy:{order.id}:{order.v}")
         await self.show(update, words, [[yes, key(t(lang, "back"), f"o:{order.id}")]])
 
-    async def loose_words(self, update, ctx, uid, text, lang):
-        """Khách nhắn chữ mà không bấm nút nào: là trao đổi về đơn đang mở. Không rõ đơn nào thì hỏi, để không trả lời nhầm."""
-        orders = self.store.open_of(uid) if text else []
-        if not orders:
-            return await self.say(update, lang, "no_link")
-        if len(text) > MAX_WORDS:
-            return await self.show(update, t(lang, "too_long", n=f"{MAX_WORDS:,}".replace(",", ".")))
-        order = orders[0] if len(orders) == 1 else self.store.talking(uid)
-        if order:
-            return await self.deliver(update, order, text, lang, named=len(orders) > 1)
-        waiting = ctx.user_data.setdefault("words", [])
-        if len(waiting) < 5:
-            waiting.append(text)
-        await self.show(
-            update,
-            t(lang, "which"),
-            [[key(self.line(o, lang), f"to:{o.id}")] for o in orders[:8]] + [[key(t(lang, "not_order_btn"), "to:0")]],
-        )
-
-    async def words_to(self, update, ctx, lang, oid):
-        """Khách chọn đơn cho mấy câu vừa nhắn; 0 là chuyện ngoài đơn. Trả về False nếu nút đã cũ."""
-        uid, waiting = update.effective_user.id, ctx.user_data.get("words")
-        order = self.store.order(oid, uid) if oid else None
-        if not waiting or (oid and not order):
-            return False
-        del ctx.user_data["words"]
-        await answer(update.callback_query)
-        text = "\n".join(waiting)[:MAX_WORDS]
-        if order:
-            await self.deliver(update, order, text, lang, named=True)
-        else:
-            await self.send_feedback(update, ctx, text)
-        return True
-
-    async def deliver(self, update, order, text, lang, named):
-        """Chuyển lời khách cho admin. Đang trao đổi về một đơn thì chỉ thả một dấu nhận, cho giống trò chuyện."""
-        if not self.may_write(order.user_id) or not self.store.ask(order.id, order.user_id, text):
-            return await self.say(update, lang, "ask_many")
-        self.wake.set()
-        if not named and update.message:
-            try:
-                return await update.message.set_reaction("👌")
-            except TelegramError:
-                pass
-        await self.show(update, t(lang, "ask_sent", id=order.id), [[key(t(lang, "view_btn"), f"o:{order.id}")]])
-
-    def may_write(self, uid):
-        """Mỗi khách 40 tin mỗi giờ. Đếm trong bộ nhớ của bot, nên /cancel hay xoá dữ liệu không làm đếm lại từ đầu."""
-        now = time.time()
-        sent = [at for at in self.written.get(uid, []) if now - at < 3600]
-        self.written = {k: v for k, v in self.written.items() if now - v[-1] < 3600}
-        if len(sent) >= MAX_ASKS:
-            return False
-        self.written[uid] = [*sent, now]
-        return True
-
     @staticmethod
     def accept(found: Found):
         """Link lạ hoặc chưa mở được vẫn nhận: admin là người xem và báo giá."""
@@ -202,12 +141,14 @@ class Deal:
     # ----- màn hình của khách
 
     async def quoting(self, update, order, lang, note=""):
-        """Đang trao đổi: khách cứ nhắn vào khung chat."""
+        """Chờ báo giá: có thắc mắc thì khách nhắn thẳng admin."""
         text = t(lang, "got_link", id=order.id, link=self.short_link(order)) + "\n\n" + t(lang, "talk_here")
-        await self.show(update, note + text, [[key(t(lang, "drop_btn"), f"d:{order.id}"), key(t(lang, "home_btn"), "h")]])
+        await self.show(
+            update, note + text, [self.contact(lang, order.id), [key(t(lang, "drop_btn"), f"d:{order.id}"), key(t(lang, "home_btn"), "h")]]
+        )
 
     def offer(self, order, lang, title="offer", without=""):
-        """(chữ, nút) của giá đã chốt: xem điều kiện và chọn cách trả trên cùng một màn hình."""
+        """(chữ, nút) của giá đã báo: đồng ý thì chọn cách trả, không thì bấm Không làm."""
         i = order.id
         text = t(lang, title, id=i, price=money(order.amount), link=self.short_link(order))
         terms = [t(lang, "takes", eta=escape(eta(lang, order.eta)))] if order.eta else []
@@ -216,12 +157,13 @@ class Deal:
         if order.paid:
             text += "\n" + t(lang, "paid_part", paid=money(order.paid), price=money(order.amount)) + t(lang, "left", left=money(order.left))
         stars = star_text(star_price(order.left, self.cfg.stars_rate), lang) if self.cfg.stars_rate else ""
-        buttons = [[key(t(lang, w + "_btn", n=stars), f"m:{i}:{w}") for w in self.ways() if w != without]]
+        ways = [key(t(lang, w + "_btn", n=stars), f"m:{i}:{w}") for w in self.ways(order) if w != without]
+        buttons = [ways[n : n + 2] for n in range(0, len(ways), 2)]  # hai nút một hàng để chữ không bị cắt
         if self.cfg.test:
             text = TEST_LINE + text
             buttons.append(self.fake_money(order))
-        stop = key(t(lang, "stop_btn"), f"x:{i}") if order.paid else key(t(lang, "drop_btn"), f"d:{i}")
-        return text, [*filter(None, buttons), [key(t(lang, "talk_btn"), f"q:{i}"), stop]]
+        stop = key(t(lang, "stop_btn"), f"x:{i}") if order.paid else key(t(lang, "no_btn"), f"d:{i}")
+        return text, [*filter(None, buttons), [stop, *self.contact(lang, i)]]
 
     # ----- admin
 
@@ -237,7 +179,7 @@ class Deal:
         ready = [
             [
                 key(
-                    ((f"{type_name(order.platform, k)}: " if len(found) > 1 else "Chốt ") + offer_line(*price))[:64],
+                    ((f"{type_name(order.platform, k)}: " if len(found) > 1 else "Gửi ") + offer_line(*price))[:64],
                     f"A:sug:{order.id}:{order.v}:{k}",
                 )
             ]
@@ -245,7 +187,7 @@ class Deal:
         ]
         await self.show_new(
             update,
-            f"🤝 <b>Chốt đơn #{order.id}</b>\nGửi giá, thời gian và bảo hành, ví dụ:\n<code>7tr, 3-10 ngày, BH 30 ngày</code>{before}\n\n"
+            f"💰 <b>Báo giá đơn #{order.id}</b>\nGõ giá, thời gian và bảo hành, ví dụ:\n<code>7tr, 3-10 ngày, BH 30 ngày</code>{before}\n\n"
             "Không bảo hành thì gõ <code>không BH</code>. Gõ /cancel để bỏ.",
             [*ready, [key("‹ Quay lại", f"A:v:{order.id}")]],
         )
@@ -276,8 +218,8 @@ class Deal:
             return await self.admin_order(update, order.id, "⚠️ Đơn vừa thay đổi, giá chưa gửi")
         await self.show(
             update,
-            f"✅ Đã gửi khách giá chốt đơn #{order.id}: <b>{escape(offer_line(*offer))}</b>\nKhách trả tiền xong là bot báo bạn.",
-            [[key("🧾 Mở đơn", f"A:v:{order.id}"), key("💬 Đang trao đổi", "A:list:quote:0")]],
+            f"✅ Đã gửi giá đơn #{order.id}: <b>{escape(offer_line(*offer))}</b>\nKhách trả tiền hoặc không làm là bot báo bạn.",
+            [[key("🧾 Mở đơn", f"A:v:{order.id}"), key("📨 Chờ chốt", "A:list:quote:0")]],
         )
 
     def sug(self, oid, v, platform_key, who):
@@ -290,20 +232,24 @@ class Deal:
     def deal_notice(self, kind, order, data):
         """(chữ, nút) cho một thông báo; None nếu tới lúc gửi thì không còn cần nữa."""
         if kind == "admin_slow":
-            waiting = [o for o in map(self.store.order, json.loads(data)) if o and o.asked]
+            waiting = [o for o in map(self.store.order, json.loads(data)) if o and (o.asked or o.state == CHECK)]
             if not waiting:
                 return None
             return (
-                f"⏰ <b>{len(waiting)} đơn có khách đang chờ trả lời</b>\nKhách được hẹn trả lời trong {PROMISE // 60} phút.",
+                f"⏰ <b>{len(waiting)} đơn có khách đang chờ</b>\nChờ báo giá, chờ xác nhận tiền hoặc chờ trả lời.",
                 [[key(self.line(o), f"A:v:{o.id}")] for o in waiting[:8]],
             )
         if kind == "admin_quote":
             return self.card(order, "🔔 Link mới") if order.state == QUOTE else None
         if kind == "admin_drop":
-            return self.card(order, "✖️ Khách không làm nữa") if order.state not in (QUOTE, *UNPAID) else None
+            return (
+                self.card(order, "✖️ Khách không đồng ý giá" if order.amount else "✖️ Khách không làm nữa")
+                if order.state not in (QUOTE, *UNPAID)
+                else None
+            )
         lang = self.store.user(order.user_id)["lang"]
         if kind == "user_denied":
-            return t(lang, kind, id=order.id), [[key(t(lang, "human_btn"), "f"), key(t(lang, "home_btn"), "h")]]
+            return t(lang, kind, id=order.id), [[*self.contact(lang, order.id), key(t(lang, "home_btn"), "h")]]
         return self.offer(order, lang) if order.state in UNPAID and not order.claimed else None
 
     def slow(self):

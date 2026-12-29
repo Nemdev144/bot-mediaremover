@@ -36,6 +36,7 @@ def test_report_counts_each_thing_on_its_day(tmp_path):
         await w.say(KH, "https://www.tiktok.com/@a/video/7234567890123456789")
         for oid in (1001, 1002, 1003, 1004):
             s.money_in(f"t{oid}", oid, 5_000_000)
+            s.approve(oid, ADMIN)
         shift(w, 1001, 400)  # nhận và chốt năm ngoái, hôm nay mới xong
         s.finish(1001, ADMIN)
         s.finish(1002, ADMIN)
@@ -70,8 +71,11 @@ def test_only_one_card_per_order(tmp_path):
         first = w.store.card_set(ADMIN, 1001, 999)  # số tin của thẻ đầu tiên
         assert first
         w.store.card_set(ADMIN, 1001, first)
-        await w.say(KH, "xem giúp mình")
-        assert deleted(w) == [first] and "xem giúp mình" in w.seen(ADMIN)
+        await w.deal(KH, GROUP)
+        w.store.money_in("t", 1001, 5_000_000)
+        w.tg.calls.clear()
+        await w.bot.flush()
+        assert deleted(w) == [first] and "đã trả đủ" in w.seen(ADMIN)
         await w.say(KH2, GROUP + "2")
         assert not deleted(w)  # đơn khác thì không đụng tới
         await w.tap(KH, "o:1001")
@@ -88,14 +92,19 @@ def test_reply_to_the_card(tmp_path):
         chat = {"id": ADMIN, "type": "private"}
         old = {"message_id": card, "date": 1, "chat": chat, "text": "x"}
         body = {"message_id": 9000, "date": 1, "chat": chat, "from": w.user(ADMIN), "text": "3 triệu nhé", "reply_to_message": old}
-        assert "Đã gửi khách, đơn #1001" in await w.feed(ADMIN, {"message": body}) and "💬 3 triệu nhé" in w.seen(KH)
+        assert "Đã gửi khách, đơn #1001" in await w.feed(ADMIN, {"message": body}) and "3 triệu nhé" in w.seen(KH)
 
     run(tmp_path, story)
 
 
 def test_old_keyboard_still_works(tmp_path):
     async def story(w):
-        for old, new in (("💬 Chờ báo giá", "Đang trao đổi"), ("🛠 Đơn cần làm", "Không có đơn"), ("💰 Bảng giá", "Link nhận")):
+        for old, new in (
+            ("💬 Chờ báo giá", "Chờ chốt"),
+            ("💬 Đang trao đổi", "Chờ chốt"),
+            ("🛠 Đơn cần làm", "Không có đơn"),
+            ("💰 Bảng giá", "Link nhận"),
+        ):
             assert new in await w.say(ADMIN, old) and "📊 Thống kê" in w.seen(ADMIN), old
 
     run(tmp_path, story)

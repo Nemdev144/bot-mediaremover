@@ -79,19 +79,18 @@ def test_only_signed_requests_get_in(tmp_path):
 
 def test_whole_order_from_the_web(tmp_path):
     async def story(w, call):
-        await w.say(KH, GROUP)
-        await w.say(KH, "giá bao nhiêu <vậy>?")
+        await w.say(KH, GROUP + " gấp <nhé>")
         look = (await call("GET", "/overview"))[1]
         assert [o["id"] for o in look["attention"]["waiting"]] == [1001] and look["now"]["links"] == 1 and look["series"][-1]["links"] == 1
         order = (await call("GET", "/order?id=1001"))[1]
-        assert order["can"] == ["reply", "quote", "deny"] and order["talk"][-1]["text"] == "giá bao nhiêu <vậy>?"
+        assert order["can"] == ["reply", "quote", "deny"] and order["talk"][-1]["text"] == "gấp <nhé>"
         assert order["suggest"][0]["key"] == "group" and order["customer"]["id"] == KH
 
         assert order["reference"] == [{"name": "Group", "price": "từ 5.000.000đ, 2-14 ngày làm việc"}]
         w.tg.calls.clear()
         assert (await call.do(1001, "reply", text="3 triệu nhé"))[0] == 200
         await w.bot.flush()
-        assert "💬 3 triệu nhé" in w.seen(KH)
+        assert "3 triệu nhé" in w.seen(KH)
         assert (await call.do(1001, "reply", text=" "))[0] == 400
         assert not (await call("GET", "/overview"))[1]["attention"]["waiting"]
 
@@ -104,8 +103,8 @@ def test_whole_order_from_the_web(tmp_path):
         assert code == 200 and out["state"] == "wait" and out["amount"] == 2_500_000 and out["can"] == ["reply", "quote", "deny", "got"]
         await w.bot.flush()
         await asyncio.sleep(0.2)
-        assert "giá chốt 2.500.000đ" in w.seen(KH)
-        assert "Chờ thanh toán" in w.seen(ADMIN)  # thẻ trong Telegram cũng đổi theo
+        assert "giá 2.500.000đ" in w.seen(KH)
+        assert "Đã có giá, chờ khách" in w.seen(ADMIN)  # thẻ trong Telegram cũng đổi theo
         code, out = await call.do(1001, "quote", v=0, text="9tr")  # tab cũ
         assert code == 409 and out["order"]["amount"] == 2_500_000
 
@@ -135,6 +134,7 @@ def test_same_buttons_as_the_bot(tmp_path):
             "wait": ["reply", "quote", "deny", "got"],
             "part": ["reply", "got"],
             "claimed": ["reply", "got", "unseen"],
+            "check": ["reply", "ok", "no"],
             "doing": ["reply", "done", "no"],
             "done": ["reply", "redo"],
             "refund": ["reply", "back"],
@@ -145,12 +145,13 @@ def test_same_buttons_as_the_bot(tmp_path):
             assert (await call("GET", f"/order?id={ids[name]}"))[1]["can"] == can, name
         assert (await call.do(ids["claimed"], "unseen"))[0] == 200
         assert (await call.do(ids["part"], "got", amount=4_000_000))[1]["state"] == "doing"
+        assert (await call.do(ids["check"], "ok"))[1]["state"] == "doing" and (await call.do(ids["check"], "ok"))[0] == 409
         assert (await call.do(ids["doing"], "no"))[1]["owed"] == 5_000_000
         assert (await call.do(ids["refund"], "back"))[1]["state"] == "refunded"
         assert (await call.do(ids["done"], "redo"))[1]["state"] == "doing"
         assert (await call.do(ids["quote"], "deny", v=0))[1]["state"] == "cancel"
         tabs = (await call("GET", "/orders"))[1]["tabs"]
-        assert sum(tabs[k] for k in ("talk", "doing", "refund", "done", "closed")) == len(ids)
+        assert sum(tabs[k] for k in ("talk", "check", "doing", "refund", "done", "closed")) == len(ids)
 
     web(tmp_path, story)
 

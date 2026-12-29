@@ -40,6 +40,9 @@ class Settings:
     web_secret: str = ""  # khoá chung với web admin; trống là không nối
     web_listen: str = "127.0.0.1:8121"  # nơi web admin gọi vào, chỉ trong máy
     web_url: str = ""  # địa chỉ website, để làm link đăng nhập
+    hub_url: str = ""  # nơi xin trang PayPal
+    paypal: str = "off"  # off, admin (chỉ admin thấy, để thử) hoặc live
+    paypal_min: int = 126_000  # đơn nhỏ hơn thì phí PayPal quá lớn
     test: bool = False  # chỉ admin dùng được, giá mẫu, không có tiền thật
 
     @property
@@ -51,6 +54,10 @@ class Settings:
         return bool(self.usdt_address and self.usdt_rate)
 
     @property
+    def usdt_shared(self):  # ví dùng chung: xin số tiền riêng cho từng đơn
+        return bool(self.usdt and self.hub_url and self.hub_secret)
+
+    @property
     def auto(self):  # tiền chuyển khoản tự báo về
         return bool(self.hub_secret)
 
@@ -59,8 +66,9 @@ class Settings:
         try:
             admins = tuple(int(x) for x in _get("ADMIN_IDS").replace(",", " ").split())
             port, rate, stars = int(_get("HTTP_PORT", "8120")), int(_get("USDT_RATE", "0")), int(_get("STARS_RATE", "338"))
+            paypal_min = int(_get("PAYPAL_MIN_VND", "126000"))
         except ValueError:
-            raise ValueError("ADMIN_IDS, HTTP_PORT, USDT_RATE và STARS_RATE phải là số.") from None
+            raise ValueError("ADMIN_IDS, HTTP_PORT, USDT_RATE, STARS_RATE và PAYPAL_MIN_VND phải là số.") from None
         s = cls(
             _get("BOT_TOKEN"),
             admins,
@@ -81,9 +89,12 @@ class Settings:
             _get("WEB_SECRET"),
             _get("WEB_LISTEN", "127.0.0.1:8121"),
             _get("WEB_URL").rstrip("/"),
+            _get("PAYMENT_HUB_URL").rstrip("/"),
+            _get("PAYPAL_PAYMENTS", "off").lower(),
+            paypal_min,
         )
         if _get("TEST_MODE").lower() == "true":  # dữ liệu riêng, không dùng tài khoản thật
-            s = replace(s, test=True, db="data/test.db", account_no="TEST", account_name="KHÔNG CHUYỂN TIỀN", hub_secret="")
+            s = replace(s, test=True, db="data/test.db", account_no="TEST", account_name="KHÔNG CHUYỂN TIỀN", hub_secret="", paypal="off")
         s.validate()
         return s
 
@@ -98,6 +109,10 @@ class Settings:
             raise ValueError("PAYMENT_BANK_CODE không có trong danh sách: " + ", ".join(BANK_BINS))
         if self.hub_secret and len(self.hub_secret) < 32:
             raise ValueError("PAYMENT_HUB_SECRET phải dài từ 32 ký tự.")
+        if self.paypal not in ("off", "admin", "live"):
+            raise ValueError("PAYPAL_PAYMENTS phải là off, admin hoặc live.")
+        if self.paypal != "off" and (not self.hub_secret or not self.hub_url.startswith(("https://", "http://127.0.0.1:"))):
+            raise ValueError("PayPal cần PAYMENT_HUB_SECRET, và PAYMENT_HUB_URL là https:// hoặc http://127.0.0.1:cổng.")
         if self.web_secret:
             host, _, port = self.web_listen.rpartition(":")
             here = self.web_listen[5:] if self.web_listen.startswith("unix:") else host in ("127.0.0.1", "localhost") and port.isdigit()

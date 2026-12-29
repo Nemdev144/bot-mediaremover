@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .catalog import PLATFORMS, money, parse_price, platform_name, type_name, web_prices
 from .deal import LOW_PRICE, MAX_WORDS, parse_quote
-from .store import BY_STARS, DAY, DONE, DRAFT, QUOTE, REFUND, REFUNDED, UNPAID, WAIT
+from .store import BY_STARS, CHECK, DAY, DONE, DRAFT, QUOTE, REFUND, REFUNDED, UNPAID, WAIT
 
 log = logging.getLogger(__name__)
 MAX_BODY, MAX_SKEW, LOGIN_LIFE, PAGE = 32 * 1024, 60, 300, 25
@@ -166,6 +166,7 @@ class Web:
             "GET /customers": lambda: self.customers(query),
             "GET /prices": self.prices,
             "GET /log": lambda: self.history(query),
+            "POST /contact": self.contact,
             "POST /order": lambda: self.act(data, self.who(data)),
             "POST /customer": lambda: self.act_customer(data, self.who(data)),
             "POST /price": lambda: self.act_price(data, self.who(data)),
@@ -200,6 +201,12 @@ class Web:
         if who not in self.cfg.admins:
             raise Refuse(410, "Link này đã dùng hoặc hết hạn. Gõ /login trong bot để lấy link mới.")
         return {"id": who, "name": self.store.user(who)["name"][:60] or "Admin"}
+
+    def contact(self):
+        """Biểu mẫu trên website vừa có yêu cầu mới. Không kèm thông tin khách, admin mở web để xem."""
+        self.store.note("📩 Website có yêu cầu liên hệ mới. Mở web admin, mục Yêu cầu để xem.")
+        self.loop.call_soon_threadsafe(self.bot.wake.set)
+        return {}
 
     # ----- xem
 
@@ -287,7 +294,9 @@ class Web:
             if o.state == QUOTE
             else [],
             "reference": [{"name": name, "price": price} for name, price in web_prices(o.platform, o.may)] if o.state == QUOTE else [],
-            "talk": self.store.events(oid, ("ask", "reply", "quote", "again", "new", "doing", "done", "ok", "refund", "refunded"), 200),
+            "talk": self.store.events(
+                oid, ("ask", "reply", "quote", "again", "new", "check", "doing", "done", "ok", "refund", "refunded"), 200
+            ),
             "payments": self.store.payments_of(oid),
             "log": self.log_rows(oid=oid, limit=50),
             "can": self.can(o),
@@ -301,13 +310,15 @@ class Web:
             can += ["quote", "deny"]
         if o.state in UNPAID:
             can += ["got"] + (["unseen"] if o.claimed else [])
+        if o.state == CHECK:
+            can += ["ok", "no"]
         if o.state == "doing":
             can += ["done", "no"]
         if o.state == DONE and o.link:
             can.append("redo")
         if o.state == REFUND:
             can.append("back")
-        if o.over and o.state in ("doing", DONE, REFUNDED):
+        if o.over and o.state in (CHECK, "doing", DONE, REFUNDED):
             can.append("over")
         return can
 
@@ -360,6 +371,7 @@ class Web:
             actions = {
                 "reply": lambda: store.reply(oid, who, self.words(data)),
                 "deny": lambda: store.deny(oid, self.number(data.get("v")), who),
+                "ok": lambda: store.approve(oid, who),
                 "got": lambda: store.confirm_money(oid, self.number(data.get("amount")), who),
                 "unseen": lambda: store.unclaim(oid, who),
                 "done": lambda: store.finish(oid, who),

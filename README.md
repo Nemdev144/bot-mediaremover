@@ -1,28 +1,28 @@
 <p align="center"><img src="assets/avatar.jpg" width="120" alt="MediaRemover"></p>
 <h1 align="center">MediaRemover Bot</h1>
-<p align="center">Bot Telegram nhận đơn gỡ nội dung: khách gửi link, trao đổi và chốt giá ngay trong bot, trả tiền; admin làm rồi báo kết quả.<br>
+<p align="center">Bot Telegram nhận đơn gỡ nội dung: khách gửi link, admin gửi giá cố định, khách đồng ý thì trả tiền; admin làm rồi báo kết quả.<br>
 <a href="https://t.me/MediaRemoverHelpBot">@MediaRemoverHelpBot</a> · <a href="https://mediaremover.net">mediaremover.net</a></p>
 
 ## Chức năng
 
 **Khách hàng**
 - Dán một hoặc nhiều link, mỗi link là một đơn có giá riêng. Bot tự nhận ra nền tảng và dạng nội dung.
-- Nhắn qua lại với admin như trò chuyện bình thường. Có nhiều đơn mà chưa rõ nói về đơn nào thì bot hỏi lại.
-- Chốt giá xong mới có nút trả tiền; trả tiền là đồng ý giá.
+- Giá cố định, không trả giá: đồng ý thì trả tiền, không thì bấm “Không làm”.
+- Có thắc mắc thì bấm “Nhắn admin” để mở thẳng Telegram của admin, câu nhắn có sẵn số đơn. Bot không chuyển lời qua lại.
 - 16 nền tảng: Facebook, TikTok, Instagram, YouTube, Threads, X, Reddit, Blogger, WordPress.com, Substack, Discord, Telegram, Shopee, Google Maps, Google Search và website khác.
 - Khách cũ vào lại thấy ngay đơn đang mở.
 - Trả tiền bằng QR chuyển khoản (VietQR), Telegram Stars hoặc USDT.
 - Theo dõi tiến trình đơn có giờ từng mốc, nhận tin khi bắt đầu và khi xong.
 - Xác nhận đã gỡ xong hoặc báo vẫn còn thấy, rồi chấm sao.
 - Thấy rõ bảo hành và cam kết hoàn tiền trước khi trả; còn hạn bảo hành thì báo lại ngay trong đơn.
-- Được nhắc một lần nếu đã chốt giá mà chưa trả tiền, tắt được. Giao diện tiếng Việt và tiếng Anh.
+- Được nhắc một lần nếu đã có giá mà chưa trả tiền, tắt được. Giao diện tiếng Việt và tiếng Anh.
 
 **Admin**
-- Bốn bước: trao đổi, chốt giá, làm, hoàn thành hoặc không làm được. Mỗi đơn chỉ có một thẻ mới nhất trong khung chat.
-- Chốt giá bằng giá gợi ý hoặc gõ giá, thời gian và bảo hành trong một dòng.
-- Được nhắc khi khách chờ trả lời quá 15 phút, cả ngày lẫn đêm.
-- Khách trả đủ tiền là đơn tự chuyển sang đang làm.
-- Trả lời khách bằng nút hoặc trả lời thẳng vào thẻ đơn, không lộ tài khoản cá nhân.
+- Bốn bước: nhận link, báo giá, làm, hoàn thành hoặc không làm được. Mỗi đơn chỉ có một thẻ mới nhất trong khung chat.
+- Báo giá bằng giá gợi ý hoặc gõ giá, thời gian và bảo hành trong một dòng.
+- Được nhắc khi khách chờ báo giá quá 15 phút, cả ngày lẫn đêm.
+- Khách trả đủ tiền thì admin bấm xác nhận, đơn mới chuyển sang đang làm. Quá 30 phút chưa xác nhận thì bot nhắc.
+- Gửi tin cho khách bằng nút hoặc trả lời thẳng vào thẻ đơn.
 - Thống kê theo hôm nay, 7 ngày, tháng này hoặc tất cả: link nhận, đã chốt, hoàn thành, không làm được, tiền vào và đã hoàn.
 - Hoàn tiền: khách nhắn thẳng admin bằng nút có sẵn số đơn, bot không hỏi và không lưu số tài khoản. Đơn trả bằng sao thì bot trả sao thẳng về tài khoản khách.
 - Tiền vào không rõ của ai thì gắn được vào đúng đơn; khách trả dư thì có nhắc trả lại.
@@ -40,7 +40,7 @@
 | `/support` | liên hệ hỗ trợ | | `/admin_block`, `/admin_unblock` | chặn, bỏ chặn |
 | `/feedback` | gửi góp ý | | `/admin_broadcast` | gửi thông báo |
 | `/ngonngu`, `/language` | đổi ngôn ngữ | | `/admin_ping` | kiểm tra bot |
-| `/cancel` | bỏ bước đang làm | | `/baogia` | đơn đang trao đổi |
+| `/cancel` | bỏ bước đang làm | | `/baogia` | đơn chờ báo giá, chờ khách đồng ý |
 | `/chinhsach`, `/policy` | hoàn tiền, bảo hành, dữ liệu | | | |
 
 Admin gõ `#1001` để mở nhanh đơn 1001.
@@ -67,6 +67,7 @@ Link và tin nhắn của đơn đã đóng tự xoá sau 14 ngày, tính từ k
 | `ADMIN_IDS` | ID Telegram của admin, cách nhau dấu phẩy |
 | `PAYMENT_*` | tài khoản nhận chuyển khoản |
 | `PAYMENT_HUB_SECRET` | khoá ký của dịch vụ báo tiền vào; để trống thì admin xác nhận bằng tay |
+| `PAYPAL_PAYMENTS`, `PAYMENT_HUB_URL` | nhận PayPal: `off`, `admin` (chỉ admin thấy, để thử), `live`; và nơi xin trang trả tiền |
 | `USDT_ADDRESS`, `USDT_RATE` | nhận USDT, admin xác nhận bằng tay |
 | `STARS_RATE` | số đồng cho 1 sao Telegram, mặc định 338; `0` là không nhận sao |
 | `SUPPORT`, `WEBSITE` | tài khoản admin (`@ten`) để khách nhắn khi cần hỗ trợ hoặc hoàn tiền, và website |
@@ -80,11 +81,12 @@ Không bao giờ đưa tệp `.env` lên GitHub.
 |---|---|
 | `mrbot/links.py`, `opener.py` | nhận dạng link; mở link rút gọn, chỉ với tên miền cho phép |
 | `mrbot/store.py` | đơn, giá, tiền vào và hàng chờ thông báo (SQLite) |
+| `mrbot/paypal.py` | trang trả tiền PayPal của một đơn |
 | `mrbot/payments.py` | mã chuyển khoản, QR, cổng báo tiền vào có chữ ký |
 | `mrbot/bot.py`, `commands.py`, `texts.py` | màn hình, lệnh và chữ |
-| `mrbot/deal.py` | nhận link, trao đổi, chốt giá |
+| `mrbot/deal.py` | nhận link, báo giá |
 | `mrbot/stars.py` | hoá đơn và hoàn trả Telegram Stars |
-| `mrbot/care.py` | hỏi đáp, cập nhật, đánh giá, nhắc thanh toán |
+| `mrbot/care.py` | gửi tin, báo xong, đánh giá, nhắc thanh toán |
 | `mrbot/catalog.py` | nền tảng, dạng nội dung và cách đọc giá |
 
 ## Web admin

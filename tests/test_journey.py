@@ -5,7 +5,6 @@ import time
 import pytest
 from test_flow import ADMIN, GROUP, KH, KH2, buttons_in, run
 
-from mrbot.catalog import PLATFORMS
 from mrbot.payments import pay_code
 from mrbot.texts import due
 
@@ -32,7 +31,7 @@ def test_whole_journey(tmp_path):
         assert "Đã nhận link" in out and "Số tài khoản" not in out
         await w.tap(ADMIN, "A:price:1001:0")
         await w.say(ADMIN, "5tr, 2-14 ngày, BH 30 ngày")
-        assert "Đơn #1001: giá chốt 5.000.000đ" in w.seen(NEW) and "sendPhoto" not in sent(w, NEW)
+        assert "Đơn #1001: giá 5.000.000đ" in w.seen(NEW) and "sendPhoto" not in sent(w, NEW)
         out = await w.tap(NEW, "m:1001:bank")
         assert pay_code(1001) in out and "Bảo hành" not in out and "sendPhoto" in sent(w, NEW)
         assert "không cần chờ" in await w.tap(NEW, "c:1001:bank:5000000")
@@ -84,40 +83,20 @@ def test_returning_customer_sees_open_orders(tmp_path):
     run(tmp_path, story)
 
 
-def test_words_without_a_link_lead_to_a_person(tmp_path):
+def test_words_without_a_link_lead_to_the_admin(tmp_path):
     async def story(w):
         out = await w.say(KH, "xoá giúp mình trang giả mạo")
-        assert "how" in out and '"f"' in out
+        assert "how" in out and "t.me/hotro" in out and w.seen(ADMIN) == ""
         assert "Sao chép liên kết" in await w.tap(KH, "how")
-        await w.tap(KH, "f")
-        assert "người hỗ trợ sẽ trả lời" in await w.say(KH, "giá <bao nhiêu>? https://a.vn/x")
-        assert "giá &lt;bao nhiêu&gt;" in w.seen(ADMIN) and f"A:say:{KH}" in w.seen(ADMIN)
-        await w.tap(KH, f"A:say:{KH2}")  # khách không giả làm admin được
-        await w.say(KH, "lừa")
-        assert w.seen(KH2) == ""
-        await w.tap(ADMIN, f"A:say:{KH}")
-        assert "Đã gửi" in await w.say(ADMIN, "Bạn gửi link <nhé>")
-        assert "MediaRemover trả lời" in w.seen(KH) and "&lt;nhé&gt;" in w.seen(KH) and str(ADMIN) not in w.seen(KH)
-        w.store.block(KH, True)
-        await w.tap(ADMIN, f"A:say:{KH}")
-        assert "không còn trong bot" in await w.say(ADMIN, "x")
-        for i in range(40):
-            await w.tap(KH2, "f")
-            assert "Đã gửi" in await w.say(KH2, f"câu {i}")
-        await w.tap(KH2, "f")
-        assert "chờ một chút" in await w.say(KH2, "nữa")
 
-    run(tmp_path, story)
+    run(tmp_path, story, support="@hotro")
 
 
-@pytest.mark.parametrize("platform", list(PLATFORMS))
-def test_how_to_get_the_link(tmp_path, platform):
+def test_no_contact_button_without_an_account(tmp_path):
     async def story(w):
-        for lang in ("vi", "en"):
-            await w.tap(KH, "l:" + lang)
-            await w.tap(KH, "all")
-            assert f"how:{platform}:all" in buttons_in(w, KH)
-            assert "3. " in await w.tap(KH, f"how:{platform}:all") and buttons_in(w, KH) == ["all"]
+        for text in ("xin chào", GROUP, "/support"):
+            assert "t.me/" not in await w.say(KH, text)
+        await w.tap(KH, "o:1001")
 
     run(tmp_path, story)
 
@@ -138,6 +117,7 @@ def test_late_order_says_so(tmp_path):
     async def story(w):
         await w.deal(KH, GROUP)
         w.store.money_in("t", 1001, 5_000_000)
+        w.store.approve(1001, ADMIN)
         with w.store.tx() as db:
             db.execute("UPDATE events SET at=at-20*86400")
         assert "lâu hơn dự kiến" in await w.tap(KH, "o:1001")
@@ -159,3 +139,34 @@ def test_expected_day(text, day):
 @pytest.mark.parametrize("text", ["", "nhanh", "sớm nhất", "99999 ngày"])
 def test_unreadable_time_shows_nothing(text):
     assert due(text, FRIDAY) is None
+
+
+def test_customer_comes_from_the_website(tmp_path):
+    async def story(w):
+        out = await w.say(77, "/start facebook_en")
+        assert "Paste the Facebook link" in out and "Copy link" in out and "l:vi" in out
+        assert "Hi <b>" in await w.say(78, "/start web_en")  # trang chủ web: màn hình đầu như thường
+        assert "Paste the Facebook link" in await w.say(77, "/start facebook_vi")
+        assert w.store.user(77)["lang"] == "en"  # khách cũ giữ ngôn ngữ của mình
+        for odd in ("khongco_vi", "facebook", "a" * 64, "facebook_vi_1", "../x_vi"):
+            assert "MediaRemover" in await w.say(KH, "/start " + odd)
+
+    run(tmp_path, story)
+
+
+def test_unconfirmed_money_is_reminded(tmp_path):
+    async def story(w):
+        await w.deal(KH, GROUP)
+        w.store.money_in("t", 1001, 5_000_000)
+        w.store.slow_quotes(1800)
+        await w.bot.flush()
+        assert "đang chờ</b>" not in w.seen(ADMIN)
+        with w.store.tx() as db:
+            db.execute("UPDATE orders SET updated=updated-2000")
+        w.tg.calls.clear()
+        for _ in range(2):
+            w.store.slow_quotes(1800)
+        await w.bot.flush()
+        assert w.seen(ADMIN).count("đang chờ</b>") == 1 and "A:v:1001" in w.seen(ADMIN)
+
+    run(tmp_path, story)
