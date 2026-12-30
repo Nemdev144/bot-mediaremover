@@ -1,11 +1,15 @@
-"""Chữ khách nhìn thấy: (tiếng Việt, tiếng Anh). Chữ của admin viết thẳng trong bot.py."""
+"""Chữ khách nhìn thấy: (tiếng Việt, tiếng Anh); năm thứ tiếng còn lại ở lang/. Chữ của admin viết thẳng trong bot.py."""
 
 import re
 import time
 
 from .catalog import FOREVER
+from .lang import MORE
 
-LANGS = {"vi": "Tiếng Việt", "en": "English"}
+# Đúng các ngôn ngữ của website, cùng mã và cùng thứ tự.
+LANGS = {"en": "English", "zh": "中文", "vi": "Tiếng Việt", "ja": "日本語", "fr": "Français", "ar": "العربية", "km": "ភាសាខ្មែរ"}
+FLAGS = {"en": "🇬🇧", "zh": "🇨🇳", "vi": "🇻🇳", "ja": "🇯🇵", "fr": "🇫🇷", "ar": "🇸🇦", "km": "🇰🇭"}
+IN_VIETNAMESE = {"en": "Anh", "zh": "Trung", "vi": "Việt", "ja": "Nhật", "fr": "Pháp", "ar": "Ả Rập", "km": "Khmer"}
 T = {
     "got_link": ("📨 <b>Đã nhận link, đơn #{id}</b>\n🔗 {link}", "📨 <b>Link received, order #{id}</b>\n🔗 {link}"),
     "talk_here": (
@@ -350,6 +354,7 @@ ABOUT = {
     "vi": "Gỡ nội dung trên mạng xã hội và website. Gửi link, nhận báo giá, thanh toán ngay trong bot.",
     "en": "Content removal for social media and websites. Send a link, get a price, pay in the bot.",
 }
+ABOUT |= {code: words.ABOUT for code, words in MORE.items()}
 ABOUT[""] = ABOUT["en"]  # máy dùng ngôn ngữ khác thì đọc tiếng Anh
 INTRO = {
     "vi": "MediaRemover nhận gỡ nội dung trên Facebook, TikTok, Instagram, YouTube, Google Maps và nhiều nền tảng khác.\n\n"
@@ -357,22 +362,42 @@ INTRO = {
     "en": "MediaRemover handles content removal on Facebook, TikTok, Instagram, YouTube, Google Maps and more.\n\n"
     "• Send a link and get your price\n• Pay in the bot\n• Track your order and get updates\n\nTap Start to begin.",
 }
+INTRO |= {code: words.INTRO for code, words in MORE.items()}
 INTRO[""] = INTRO["en"]  # máy dùng ngôn ngữ khác thì đọc tiếng Anh
 
 
 def t(lang, key, **values):
-    return T[key][0 if lang == "vi" else 1].format(**values)
+    text = MORE[lang].T[key] if lang in MORE else T[key][0 if lang == "vi" else 1]
+    return text.format(**values)
 
 
 def state(lang, key):
     """Khách đọc thì truyền ngôn ngữ; None là chữ cho admin."""
+    if lang in MORE:
+        return MORE[lang].STATES[key]
     if lang and key == "wait":
         return "Chờ bạn đồng ý giá" if lang == "vi" else "Waiting for your OK"
     lang = lang or "vi"
     return STATES[key][0 if lang == "vi" else 1]
 
 
+def day(lang, stamp, year=False):
+    """Ngày theo giờ Việt Nam, viết theo thói quen của từng thứ tiếng."""
+    at = time.gmtime(stamp + 7 * 3600)
+    if lang in ("zh", "ja"):
+        return (f"{at.tm_year}年" if year else "") + f"{at.tm_mon}月{at.tm_mday}日"
+    return time.strftime("%d/%m/%Y" if year else "%d/%m", at)
+
+
 def eta(lang, text):
+    """Thời gian admin gõ bằng tiếng Việt ('2-14 ngày làm việc'), đổi sang ngôn ngữ của khách."""
+    if lang in MORE:
+        within, *units = MORE[lang].ETA
+        short = re.sub(r"^trong (vòng )?", "", text)
+        limit = short != text
+        for vi, word in zip(("ngày làm việc", "ngày", "giờ", "tuần"), units, strict=True):
+            short = re.sub(r"\s*" + vi, ("" if lang in ("zh", "ja") else " ") + word, short)
+        return within.format(x=short) if limit else short
     if lang != "vi":
         for vi, en in (
             ("trong vòng ", "within "),
@@ -412,4 +437,4 @@ def warranty_until(lang, order):
         return ""
     if order.days >= FOREVER:
         return t(lang, "until_ever")
-    return t(lang, "until", day=time.strftime("%d/%m/%Y", time.gmtime(order.until + 7 * 3600)))
+    return t(lang, "until", day=day(lang, order.until, year=True))

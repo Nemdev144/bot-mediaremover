@@ -15,7 +15,7 @@
 - Theo dõi tiến trình đơn có giờ từng mốc, nhận tin khi bắt đầu và khi xong.
 - Xác nhận đã gỡ xong hoặc báo vẫn còn thấy, rồi chấm sao.
 - Thấy rõ bảo hành và cam kết hoàn tiền trước khi trả; còn hạn bảo hành thì báo lại ngay trong đơn.
-- Được nhắc một lần nếu đã có giá mà chưa trả tiền, tắt được. Giao diện tiếng Việt và tiếng Anh.
+- Được nhắc một lần nếu đã có giá mà chưa trả tiền, tắt được. Đủ 7 ngôn ngữ như website: Việt, Anh, Trung, Nhật, Pháp, Ả Rập, Khmer; khách mới chọn khi bấm /start.
 
 **Admin**
 - Bốn bước: nhận link, báo giá, làm, hoàn thành hoặc không làm được. Mỗi đơn chỉ có một thẻ mới nhất trong khung chat.
@@ -23,7 +23,7 @@
 - Được nhắc khi khách chờ báo giá quá 15 phút, cả ngày lẫn đêm.
 - Khách trả đủ tiền thì admin bấm xác nhận, đơn mới chuyển sang đang làm. Quá 30 phút chưa xác nhận thì bot nhắc.
 - Gửi tin cho khách bằng nút hoặc trả lời thẳng vào thẻ đơn.
-- Khách dùng tiếng Anh xem giá bằng USD theo `USDT_RATE` lúc báo giá, khách Việt xem bằng đồng; admin gõ `200$` hay `5tr2` đều được, sổ sách luôn là đồng.
+- Khách không dùng tiếng Việt xem giá bằng USD theo `USDT_RATE` lúc báo giá, khách Việt xem bằng đồng; admin gõ `200$` hay `5tr2` đều được, sổ sách luôn là đồng.
 - Thống kê theo hôm nay, 7 ngày, tháng này hoặc tất cả: link nhận, đã chốt, hoàn thành, không làm được, tiền vào và đã hoàn.
 - Hoàn tiền: khách nhắn thẳng admin bằng nút có sẵn số đơn, bot không hỏi và không lưu số tài khoản. Đơn trả bằng sao thì bot trả sao thẳng về tài khoản khách.
 - Tiền vào không rõ của ai thì gắn được vào đúng đơn; khách trả dư thì có nhắc trả lại.
@@ -84,7 +84,7 @@ Không bao giờ đưa tệp `.env` lên GitHub.
 | `mrbot/store.py` | đơn, giá, tiền vào và hàng chờ thông báo (SQLite) |
 | `mrbot/paypal.py` | trang trả tiền PayPal của một đơn |
 | `mrbot/payments.py` | mã chuyển khoản, QR, cổng báo tiền vào có chữ ký |
-| `mrbot/bot.py`, `commands.py`, `texts.py` | màn hình, lệnh và chữ |
+| `mrbot/bot.py`, `commands.py`, `texts.py`, `lang/` | màn hình, lệnh và chữ; mỗi tệp trong `lang/` là một thứ tiếng |
 | `mrbot/deal.py` | nhận link, báo giá |
 | `mrbot/stars.py` | hoá đơn và hoàn trả Telegram Stars |
 | `mrbot/care.py` | gửi tin, báo xong, đánh giá, nhắc thanh toán |

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from html import escape
 
 from telegram import InlineKeyboardButton
@@ -15,7 +14,7 @@ from .links import Found, find_links, recognise
 from .opener import identify
 from .stars import star_price, star_text
 from .store import CHECK, DONE, QUOTE, UNPAID
-from .texts import eta, t, warranty
+from .texts import day, eta, t, warranty
 
 MAX_WORDS = 1500
 PRICE = "price"  # việc đang chờ gõ chữ
@@ -114,10 +113,10 @@ class Deal:
 
     async def covered(self, update, order, lang):
         """Khách gửi lại link còn bảo hành."""
-        day = time.strftime("%d/%m/%Y", time.gmtime(min(order.until, 4e9) + 7 * 3600))
+        until = day(lang, min(order.until, 4e9), year=True)
         await self.show(
             update,
-            t(lang, "covered_ever" if order.days >= FOREVER else "covered", id=order.id, day=day),
+            t(lang, "covered_ever" if order.days >= FOREVER else "covered", id=order.id, day=until),
             [
                 [key(t(lang, "back_again_btn"), f"g:{order.id}")],
                 [key(t(lang, "view_btn"), f"o:{order.id}"), key(t(lang, "home_btn"), "h")],

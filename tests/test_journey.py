@@ -6,7 +6,7 @@ import pytest
 from test_flow import ADMIN, GROUP, KH, KH2, buttons_in, run
 
 from mrbot.payments import pay_code
-from mrbot.texts import due
+from mrbot.texts import LANGS, due
 
 NEW = 55
 
@@ -20,11 +20,13 @@ def sent(w, uid):
 def test_whole_journey(tmp_path):
     async def story(w):
         out = await w.say(NEW, "/start")
-        assert sent(w, NEW) == ["sendMessage"] and "Chào <b>U&lt;55&gt;" in out  # một tin, không hỏi ngôn ngữ
+        assert buttons_in(w, NEW) == ["l:" + code for code in LANGS] and "Tiếng Việt" in out  # chọn ngôn ngữ trước, đủ như website
+        out = await w.tap(NEW, "l:vi")
+        assert sent(w, NEW) == ["editMessageText"] and "Chào <b>U&lt;55&gt;" in out
         assert [b for b in buttons_in(w, NEW) if b.startswith("how:")] == [
             "how:" + p for p in ("facebook", "tiktok", "instagram", "youtube", "maps")
         ]
-        assert "11 nền tảng khác" in out and "l:en" in out
+        assert "11 nền tảng khác" in out and "lg" in buttons_in(w, NEW)
         await w.tap(NEW, "all")
         assert len([b for b in buttons_in(w, NEW) if b.startswith("how:")]) == 16
         out = await w.say(NEW, GROUP)
@@ -58,12 +60,14 @@ def test_whole_journey(tmp_path):
     run(tmp_path, story)
 
 
-@pytest.mark.parametrize("code,word", [("vi", "Chào"), ("en-US", "Hi "), ("fr", "Hi "), (None, "Chào")])
+@pytest.mark.parametrize(
+    "code,word", [("vi", "chưa có đơn"), ("en-US", "no orders yet"), ("fr", "pas encore de commande"), (None, "chưa có đơn")]
+)
 def test_language_follows_telegram(tmp_path, code, word):
     async def story(w):
         plain = w.user
         w.user = lambda uid: {**plain(uid), **({"language_code": code} if code else {})}
-        assert word in await w.say(NEW, "/start")
+        assert word in await w.say(NEW, "/don")
         await w.tap(NEW, "l:vi")
         assert "Chào" in await w.say(NEW, "/start")  # đã tự chọn thì giữ
 
@@ -144,7 +148,7 @@ def test_unreadable_time_shows_nothing(text):
 def test_customer_comes_from_the_website(tmp_path):
     async def story(w):
         out = await w.say(77, "/start facebook_en")
-        assert "Paste the Facebook link" in out and "Copy link" in out and "l:vi" in out
+        assert "Paste the Facebook link" in out and "Copy link" in out and "lg" in buttons_in(w, 77)
         assert "Hi <b>" in await w.say(78, "/start web_en")  # trang chủ web: màn hình đầu như thường
         assert "Paste the Facebook link" in await w.say(77, "/start facebook_vi")
         assert w.store.user(77)["lang"] == "en"  # khách cũ giữ ngôn ngữ của mình

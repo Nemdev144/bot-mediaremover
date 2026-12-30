@@ -14,7 +14,7 @@ from .deal import MAX_WORDS, PRICE
 from .links import find_links
 from .store import DONE, REFUND, WAIT
 from .tap import answer
-from .texts import t, warranty_until
+from .texts import day, t, warranty_until
 
 REMIND_AFTER = 3 * 3600
 LATE_REFUND = 8 * 3600
@@ -54,7 +54,9 @@ class Care:
     def timeline(self, order, lang):
         lines = []
         for e in self.store.events(order.id, ("new", "check", "doing", "done", "ok", "refund", "refunded"), 6):
-            lines.append(f"🕐 {time.strftime('%H:%M %d/%m', time.gmtime(e['at'] + 7 * 3600))} · {t(lang, 'ev_' + e['kind'])}")
+            lines.append(
+                f"🕐 {time.strftime('%H:%M', time.gmtime(e['at'] + 7 * 3600))} {day(lang, e['at'])} · {t(lang, 'ev_' + e['kind'])}"
+            )
         return "\n\n" + "\n".join(lines) if lines else ""
 
     def talk(self, order):

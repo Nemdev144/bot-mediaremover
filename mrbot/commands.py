@@ -9,6 +9,7 @@ from telegram import BotCommand, InlineKeyboardButton
 from telegram.ext import CommandHandler
 
 from .catalog import money, platform_name
+from .lang import MORE
 from .store import DAY
 from .tap import answer
 from .texts import t
@@ -29,6 +30,9 @@ USER_MENU_EN = [
     ("contact", "Message the admin"),
     ("language", "Language / Ngôn ngữ"),
 ]
+MENUS = {"vi": USER_MENU, "en": USER_MENU_EN} | {
+    code: [(name, text) for (name, _), text in zip(USER_MENU_EN, words.MENU, strict=True)] for code, words in MORE.items()
+}
 ADMIN_MENU = [
     ("baogia", "Admin: đơn chờ chốt"),
     ("viec", "Admin: đang làm"),

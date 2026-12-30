@@ -29,14 +29,14 @@ from telegram.ext import (
 
 from .care import CARE_KINDS, GIVE, Care
 from .catalog import PLATFORMS, money, parse_price, parse_table, platform_label, platform_name, price_note, type_name, usd, web_prices
-from .commands import ADMIN_MENU, USER_MENU, USER_MENU_EN, Commands, menu
+from .commands import ADMIN_MENU, MENUS, USER_MENU, Commands, menu
 from .deal import DEAL_KINDS, MAX_WORDS, TEST_LINE, Deal, offer_line
 from .payments import Receiver, pay_code, qr_png
 from .paypal import PaypalError, PaypalMixin
 from .stars import Stars, star_text
 from .store import BY_STARS, CANCEL, CHECK, DOING, DONE, DRAFT, QUOTE, REFUND, REFUNDED, UNPAID, WAIT, Store
 from .tap import answer
-from .texts import ABOUT, ICON, INTRO, LANGS, T, due, state, t, warranty, warranty_until
+from .texts import ABOUT, FLAGS, ICON, IN_VIETNAMESE, INTRO, LANGS, T, day, due, state, t, warranty, warranty_until
 from .web import LOGIN_LIFE, Web
 
 log = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
     def __init__(self, cfg, store: Store, web: httpx.AsyncClient | None = None):
         self.cfg, self.store, self.web = cfg, store, web
         store.dollar = cfg.usdt_rate
-        self.wake, self.receiver, self.webapi, self.sender = asyncio.Event(), None, None, None
+        self.wake, self.receiver, self.webapi, self.sender, self.intro = asyncio.Event(), None, None, None, None
         self.started = self.alive = time.time()
         self.errors, self.conflict, self.deaf = 0, 0.0, 0.0
         self.busy, self.locks = {}, {}  # số tin có link đang chờ, và khoá, theo từng khách
@@ -135,15 +135,7 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
         loop = asyncio.get_running_loop()
         self.receiver = Receiver(self.cfg, self.store, lambda: loop.call_soon_threadsafe(self.wake.set), self.health)
         self.webapi = Web(self, loop) if self.cfg.web_secret else None
-        try:  # chỉ là danh sách lệnh và lời giới thiệu, không được làm bot dừng
-            await app.bot.set_my_commands(menu(USER_MENU_EN))
-            await app.bot.set_my_commands(menu(USER_MENU), language_code="vi")
-            await app.bot.delete_my_commands(language_code="en")
-            for code in ABOUT:
-                await app.bot.set_my_short_description(ABOUT[code], language_code=code or None)
-                await app.bot.set_my_description(INTRO[code], language_code=code or None)
-        except TelegramError as exc:
-            log.warning("chưa cập nhật được lời giới thiệu: %s", exc)
+        self.intro = asyncio.create_task(self.introduce(app.bot))
         for admin in self.cfg.admins:
             try:
                 await app.bot.set_my_commands(menu(ADMIN_MENU + USER_MENU), scope=BotCommandScopeChat(admin))
@@ -153,7 +145,31 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
                 log.warning("chưa đặt được lệnh cho admin: %s", exc)
         self.sender = asyncio.create_task(self.send_loop())
 
+    async def introduce(self, tg):
+        """Danh sách lệnh và lời giới thiệu của từng ngôn ngữ. Chạy riêng, để mạng chậm không giữ bot lại."""
+        few = asyncio.Semaphore(4)
+
+        async def send(call, *args, **where):
+            async with few:
+                for wait in (1, 5, 0):
+                    try:
+                        return await call(*args, **where)
+                    except TelegramError as exc:
+                        if not wait or not isinstance(exc, NetworkError) or isinstance(exc, BadRequest):
+                            return log.warning("chưa cập nhật được lời giới thiệu %s: %s", where, exc)
+                        await asyncio.sleep(wait)
+
+        await asyncio.gather(
+            send(tg.set_my_commands, menu(MENUS["en"])),
+            send(tg.delete_my_commands, language_code="en"),
+            *(send(tg.set_my_commands, menu(MENUS[code]), language_code=code) for code in MENUS if code != "en"),
+            *(send(tg.set_my_short_description, ABOUT[code], language_code=code or None) for code in ABOUT),
+            *(send(tg.set_my_description, INTRO[code], language_code=code or None) for code in INTRO),
+        )
+
     async def stop(self, app):
+        if self.intro:
+            self.intro.cancel()
         if self.receiver:
             await asyncio.to_thread(self.receiver.stop)
         if self.webapi:
@@ -224,7 +240,8 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
         user = update.effective_user
         lang = self.store.seen(user.id, user.full_name, user.username)
         if not lang:  # khách mới: theo ngôn ngữ của Telegram, đổi được ngay ở màn hình đầu
-            lang = "vi" if (user.language_code or "vi").startswith("vi") else "en"
+            code = (user.language_code or "vi").lower().split("-")[0]
+            lang = code if code in LANGS else "en"
             self.store.set_lang(user.id, lang, user.full_name, user.username)
         return lang
 
@@ -309,13 +326,16 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
     async def cmd_start(self, update, ctx):
         ctx.user_data.clear()
         # Web mở bot bằng ?start=nềntảng_ngônngữ. Khách đã dùng bot thì giữ ngôn ngữ họ đang chọn.
-        came, user = re.fullmatch(r"([a-z]{1,20})_(vi|en)", " ".join(ctx.args or ())), update.effective_user
-        if came and not self.store.find_user(str(user.id)):
+        new = not self.store.find_user(str(update.effective_user.id))
+        came, user = re.fullmatch(rf"([a-z]{{1,20}})_({'|'.join(LANGS)})", " ".join(ctx.args or ())), update.effective_user
+        if came and new:
             self.store.set_lang(user.id, came[2], user.full_name, user.username)
             await self.menu_in(update, came[2])
         lang = self.lang(update)
         if self.is_admin(update):
             await self.admin_keys(update)
+        elif new and not came:  # khách mới chọn ngôn ngữ trước; bấm từ web thì theo ngôn ngữ đang xem trên web
+            return await self.ask_lang(update)
         await (self.from_web(update, lang, came[1]) if came and came[1] in PLATFORMS else self.home(update, ctx, lang))
         if not came:
             await self.menu_in(update, lang)  # khách từng đổi ngôn ngữ giữ danh sách lệnh riêng, nên làm mới ở đây
@@ -324,27 +344,29 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
         """Khách bấm từ trang dịch vụ trên web: nói luôn cách lấy link của nền tảng đó."""
         way = t(lang, "how_" + next((k for k, group in HOW_GROUPS.items() if platform in group), "share"))
         name = escape(update.effective_user.first_name or "")
-        other = "en" if lang == "vi" else "vi"
         await self.show(
             update,
             t(lang, "from_web", name=name, platform=platform_name(platform, lang), way=way),
             [
                 [btn(t(lang, "all_btn"), "all"), btn(t(lang, "mine"), "ol:0")],
-                [btn("🌐 " + LANGS[other], "l:" + other), *self.contact(lang)],
+                [self.lang_button(lang), *self.contact(lang)],
             ],
         )
 
     async def ask_lang(self, update):
-        await self.show(update, "Chọn ngôn ngữ / Choose your language", [[btn(name, "l:" + code) for code, name in LANGS.items()]])
+        buttons = [btn(f"{FLAGS[code]} {name}", "l:" + code) for code, name in LANGS.items()]
+        await self.show(update, "👋 <b>MediaRemover</b>\n\n🌐 Choose your language / Chọn ngôn ngữ", rows(buttons, 2))
+
+    def lang_button(self, lang):
+        """Luôn có chữ Language, để ai lỡ chọn nhầm thứ tiếng không đọc được vẫn tìm ra."""
+        return btn(t(lang, "lang") + ("" if lang == "en" else " / Language"), "lg")
 
     async def menu_in(self, update, lang):
         """Danh sách lệnh theo ngôn ngữ khách chọn trong bot, kể cả khi Telegram của họ dùng ngôn ngữ khác."""
         if self.is_admin(update):  # admin giữ danh sách có lệnh quản trị
             return
         try:
-            await update.get_bot().set_my_commands(
-                menu(USER_MENU if lang == "vi" else USER_MENU_EN), scope=BotCommandScopeChat(update.effective_chat.id)
-            )
+            await update.get_bot().set_my_commands(menu(MENUS[lang]), scope=BotCommandScopeChat(update.effective_chat.id))
         except TelegramError as exc:
             log.warning("chưa đổi được danh sách lệnh: %s", type(exc).__name__)
 
@@ -380,9 +402,7 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
         """Màn hình đầu: khách mới thấy lời chào, khách có đơn đang mở thấy đơn của mình."""
         ctx.user_data.pop("typing", None)
         name = escape(update.effective_user.first_name or "")
-        other = "en" if lang == "vi" else "vi"
-        language = btn("🌐 " + LANGS[other], "l:" + other)
-        foot = [[btn(t(lang, "how_btn"), "how"), language], self.contact(lang)]
+        foot = [[btn(t(lang, "how_btn"), "how"), self.lang_button(lang)], self.contact(lang)]
         foot = [r for r in foot if r]
         orders = self.store.open_of(update.effective_user.id)
         if orders:
@@ -599,7 +619,7 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
         end = self.deadline(order)
         if not end:
             return ""
-        return t(lang, "due", day=time.strftime("%d/%m", time.gmtime(end + 7 * 3600))) if end > time.time() else t(lang, "overdue")
+        return t(lang, "due", day=day(lang, end)) if end > time.time() else t(lang, "overdue")
 
     async def follow(self, update, order, lang, note=""):
         """Theo dõi đơn đã trả tiền hoặc đã đóng."""
@@ -643,6 +663,9 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
             self.store.set_lang(uid, arg[0], update.effective_user.full_name, update.effective_user.username)
             await self.home(update, ctx, arg[0])
             return await self.menu_in(update, arg[0])
+        if act == "lg":
+            await answer(query)
+            return await self.ask_lang(update)
         if act == "h":
             await answer(query)
             return await self.home(update, ctx, lang)
@@ -777,7 +800,7 @@ class Bot(Commands, Care, Deal, Stars, PaypalMixin):
         name = f'<a href="tg://user?id={order.user_id}">{escape(user["name"][:60] or "Khách")}</a>'
         # Khách không đặt username thì hiện ID, để còn dùng được /admin_block.
         name += f" @{escape(user['username'])}" if user["username"] else f" · <code>{order.user_id}</code>"
-        return name + ("" if user["lang"] == "vi" else "\n🌐 Khách dùng tiếng Anh")
+        return name + ("" if user["lang"] == "vi" else f"\n🌐 Khách dùng tiếng {IN_VIETNAMESE[user['lang']]}")
 
     def card_money(self, order):
         """Dòng tiền và dòng hẹn của thẻ đơn."""

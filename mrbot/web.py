@@ -231,7 +231,7 @@ class Web:
             "name": platform_name(o.platform) + (f" · {type_name(o.platform, o.key)}" if o.key else ""),
             "link": o.link,
             "rate": (o.rate or self.cfg.usdt_rate) if self.bot.foreign(o) else 0,  # khác 0: khách xem giá bằng đô theo tỷ giá này
-            "customer": {k: user[k] for k in ("id", "name", "username")},
+            "customer": {k: user[k] for k in ("id", "name", "username", "lang")},
             "amount": o.amount,
             "paid": o.paid,
             "asked": o.asked,

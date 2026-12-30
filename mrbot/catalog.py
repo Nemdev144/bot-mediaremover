@@ -4,6 +4,8 @@ import re
 import unicodedata
 from decimal import ROUND_UP, Decimal
 
+from .lang import MORE
+
 # mã nền tảng: (tên, [(mã dạng, tiếng Việt, tiếng Anh)])
 PLATFORMS = {
     "facebook": (
@@ -58,8 +60,13 @@ ICONS = {
 MAX_PRICE = 1_000_000_000
 
 
+def in_lang(english, lang):
+    """Tên dạng nội dung bằng ngôn ngữ của khách, tra theo tên tiếng Anh."""
+    return MORE[lang].TYPES[english] if lang in MORE else english
+
+
 def platform_name(platform, lang="vi"):
-    return "Other website" if platform == "website" and lang != "vi" else PLATFORMS[platform][0]
+    return PLATFORMS[platform][0] if platform != "website" or lang == "vi" else in_lang("Other website", lang)
 
 
 def platform_label(platform, lang="vi"):
@@ -67,7 +74,8 @@ def platform_label(platform, lang="vi"):
 
 
 def type_name(platform, key, lang="vi"):
-    return next(t[1 if lang == "vi" else 2] for t in PLATFORMS[platform][1] if t[0] == key)
+    vi, en = next(t[1:] for t in PLATFORMS[platform][1] if t[0] == key)
+    return vi if lang == "vi" else in_lang(en, lang)
 
 
 # Giá đang ghi trên website, chỉ để admin tham khảo: không bao giờ gửi cho khách và không dùng để chốt.
