@@ -45,6 +45,7 @@ NEW_COLUMNS = {
         "v": "INTEGER NOT NULL DEFAULT 0",  # tăng mỗi lần giá đổi, để nút của báo giá cũ hết tác dụng
         "asked": "REAL NOT NULL DEFAULT 0",  # khách chờ trả lời từ lúc nào, 0 là không chờ
         "back": "INTEGER NOT NULL DEFAULT 0",  # số tiền đã trả lại khách
+        "rate": "INTEGER NOT NULL DEFAULT 0",  # tỷ giá đô lúc báo giá, để giá đô của đơn không đổi theo tỷ giá mới
     },
 }
 # Việc đang chờ admin: đơn đã trả tiền, tiền cần kiểm tra hoặc mới trả một phần, và đơn khách báo vẫn còn thấy mà chưa ai trả lời.
@@ -71,7 +72,7 @@ CREATE TABLE IF NOT EXISTS orders(
   link TEXT NOT NULL, sure INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, eta TEXT NOT NULL DEFAULT '',
   paid INTEGER NOT NULL DEFAULT 0, claimed TEXT NOT NULL DEFAULT '', refund_to TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL,
   days INTEGER NOT NULL DEFAULT 0, until REAL NOT NULL DEFAULT 0, v INTEGER NOT NULL DEFAULT 0,
-  asked REAL NOT NULL DEFAULT 0, back INTEGER NOT NULL DEFAULT 0);
+  asked REAL NOT NULL DEFAULT 0, back INTEGER NOT NULL DEFAULT 0, rate INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stars(charge TEXT PRIMARY KEY, order_id INTEGER NOT NULL, user_id INTEGER NOT NULL, stars INTEGER NOT NULL,
   amount INTEGER NOT NULL, state TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_user ON orders(user_id, state);
@@ -122,7 +123,7 @@ def _order(row):
 
 class Store:
     def __init__(self, path, admins=(), first=1001):
-        self.path, self.admins = str(path), tuple(admins)
+        self.path, self.admins, self.dollar = str(path), tuple(admins), 0  # dollar: tỷ giá đô đang dùng, bot đặt khi khởi động
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self.tx() as db:
             db.executescript(SCHEMA)
@@ -277,7 +278,7 @@ class Store:
             order = self._get(db, oid)
             if not order or order.v != v or order.paid or order.claimed or amount <= 0:
                 return None
-            values = dict(state=WAIT, amount=amount, eta=eta, days=days, v=v + 1, asked=0, key=key or order.key)
+            values = dict(state=WAIT, amount=amount, eta=eta, days=days, v=v + 1, asked=0, key=key or order.key, rate=self.dollar)
             order = self._move(db, oid, (QUOTE, WAIT), who, f"chốt giá {amount}", **values)
             if order:
                 self._event(db, oid, "quote", str(amount))
@@ -590,6 +591,12 @@ class Store:
                     (uid,),
                 )
             ]
+
+    def tab(self, name, limit, skip=0):
+        """Một mục đơn, cùng cách chia với web; việc cũ nhất đứng trước."""
+        with self.tx() as db:
+            sql = f"SELECT * FROM orders WHERE {TABS[name]} ORDER BY updated, id LIMIT ? OFFSET ?"
+            return [_order(r) for r in db.execute(sql, (limit, skip))]
 
     def todo(self, limit=40, skip=0):
         with self.tx() as db:
@@ -1031,6 +1038,12 @@ class Store:
                 k: [(r["at"], r["n"]) for r in db.execute(f"SELECT at, n FROM ({sql}) WHERE at>=? AND at<?", (since, until))]
                 for k, sql in wants.items()
             }
+
+    def began(self):
+        """Lúc có đơn hoặc khoản tiền đầu tiên, 0 nếu chưa có gì."""
+        with self.tx() as db:
+            sql = "SELECT min(at) FROM (SELECT min(created) AS at FROM orders WHERE state<>'draft' UNION ALL SELECT min(at) FROM payments)"
+            return db.execute(sql).fetchone()[0] or 0
 
     def platforms(self, since, until):
         """[(nền tảng, số link)] trong khoảng thời gian, nhiều trước."""

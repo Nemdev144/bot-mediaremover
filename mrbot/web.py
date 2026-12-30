@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .catalog import PLATFORMS, money, parse_price, platform_name, type_name, web_prices
+from .catalog import PLATFORMS, money, parse_price, platform_name, price_note, type_name, web_prices
 from .deal import LOW_PRICE, MAX_WORDS, parse_quote
 from .store import BY_STARS, CHECK, DAY, DONE, DRAFT, QUOTE, REFUND, REFUNDED, UNPAID, WAIT
 
@@ -31,13 +31,23 @@ MAX_BODY, MAX_SKEW, LOGIN_LIFE, PAGE = 32 * 1024, 60, 300, 25
 MONEY = re.compile(r"^(chốt giá |tiền vào |trả lại phần dư )(\d+)")
 
 SPANS = {"today": 1, "7": 7, "30": 30, "90": 91, "365": 365}
+PERIODS = ("today", "7", "30", "month", "90", "365", "all")
 
 
-def span(name, now):
-    """(đầu của từng cột biểu đồ, độ dài để lùi về kỳ trước), theo giờ Việt Nam: giờ, ngày, tuần hoặc tháng."""
+def span(name, now, first=0):
+    """(đầu của từng cột biểu đồ, độ dài để lùi về kỳ trước), theo giờ Việt Nam: giờ, ngày, tuần hoặc tháng.
+
+    'month' là từ mùng 1, so với cùng số ngày của tháng trước; 'all' là từ đơn đầu tiên (`first`), không có kỳ trước."""
     today = (now + 7 * 3600) // DAY * DAY - 7 * 3600
     if name == "today":
         return [today + h * 3600 for h in range(24)], DAY
+    if name == "month":
+        start = today - (time.gmtime(now + 7 * 3600).tm_mday - 1) * DAY
+        return [start + i * DAY for i in range(round((today - start) / DAY) + 1)], time.gmtime(start - DAY + 7 * 3600).tm_mday * DAY
+    if name == "all":
+        (y0, m0), (y1, m1) = time.gmtime((first or now) + 7 * 3600)[:2], time.gmtime(now + 7 * 3600)[:2]
+        months = [divmod(i, 12) for i in range(y0 * 12 + m0 - 1, y1 * 12 + m1)]
+        return [timegm((y, m + 1, 1, 0, 0, 0)) - 7 * 3600 for y, m in months], now + DAY
     if name == "365":
         year, month = time.gmtime(now + 7 * 3600)[:2]
         first = [divmod(year * 12 + month - 1 - i, 12) for i in range(11, -1, -1)]
@@ -220,6 +230,7 @@ class Web:
             "platform": o.platform,
             "name": platform_name(o.platform) + (f" · {type_name(o.platform, o.key)}" if o.key else ""),
             "link": o.link,
+            "rate": (o.rate or self.cfg.usdt_rate) if self.bot.foreign(o) else 0,  # khác 0: khách xem giá bằng đô theo tỷ giá này
             "customer": {k: user[k] for k in ("id", "name", "username")},
             "amount": o.amount,
             "paid": o.paid,
@@ -234,8 +245,8 @@ class Web:
         return [self.brief(o, users) for o in orders]
 
     def overview(self, name):
-        name, now = name if name in SPANS else "30", time.time()
-        edges, shift = span(name, now)
+        name, now = name if name in PERIODS else "30", time.time()
+        edges, shift = span(name, now, self.store.began() if name == "all" else 0)
         flow, old = self.store.flow(edges[0], now + 1), self.store.flow(edges[0] - shift, now - shift)
         series = [{"at": a, "links": 0, "closed": 0, "done": 0, "money": 0} for a in edges]
         for kind in ("links", "closed", "done", "money"):
@@ -394,9 +405,9 @@ class Web:
 
     def quote(self, order, data, who):
         try:
-            offer = parse_quote(self.words(data), self.bot.last_offer(order))
+            offer = parse_quote(self.words(data), self.bot.last_offer(order), self.cfg.usdt_rate)
         except ValueError:
-            raise Refuse(400, "Chưa hiểu giá này. Ví dụ: 7tr, 3-10 ngày, BH 30 ngày (thấp nhất 10.000đ).") from None
+            raise Refuse(400, "Chưa hiểu giá này. Ví dụ: 7tr hoặc 200$, 3-10 ngày, BH 30 ngày (thấp nhất 10.000đ).") from None
         if offer[0] < LOW_PRICE and data.get("low") != offer[0]:
             raise Refuse(400, f"Giá {money(offer[0])} thấp bất thường, chưa gửi cho khách. Đúng thì bấm gửi lần nữa.", low=offer[0])
         return self.store.quote(order.id, self.number(data.get("v")), *offer, who)
@@ -434,11 +445,11 @@ class Web:
         if platform not in PLATFORMS or k not in {x for x, *_ in PLATFORMS[platform][1]}:
             raise Refuse(400, "Dữ liệu chưa đúng.")
         try:
-            price = parse_price(str(data.get("text") or "").strip() or "bỏ")
+            price = parse_price(str(data.get("text") or "").strip() or "bỏ", self.cfg.usdt_rate)
         except ValueError:
             raise Refuse(400, "Chưa hiểu giá này. Ví dụ: 1.500.000, 1-3 ngày, BH 30 ngày. Để trống là bỏ giá.") from None
         self.store.set_prices({(platform, k): price})
-        self.store.wrote(who, f"giá gợi ý {platform_name(platform)} · {type_name(platform, k)}: {money(price[0]) if price[0] else 'bỏ'}")
+        self.store.wrote(who, price_note(platform, k, price))
         return self.prices()
 
     def assign(self, data, who):

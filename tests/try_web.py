@@ -29,14 +29,14 @@ LINKS = [
 async def main(folder):
     folder.mkdir(parents=True, exist_ok=True)
     env = {k: os.environ[k.upper()] for k in ("web_secret", "web_listen", "web_url")}
-    async with World(folder, stars_rate=338, **env) as w:
+    async with World(folder, stars_rate=338, usdt_address="Txyz", usdt_rate=26000, **env) as w:
         w.user = lambda uid: {"id": uid, "is_bot": False, "first_name": NAMES.get(uid, "Nash"), "username": f"mau_{uid}"}
         store = w.store
         if not store.order(1001):
             pick = random.Random(7)
             for uid in (ADMIN, *NAMES):
                 await w.say(uid, "/start")
-                await w.tap(uid, "l:vi")
+                await w.tap(uid, "l:en" if uid == 14 else "l:vi")
             store.set_prices({("facebook", "group"): (5_000_000, "2-14 ngày", 30), ("tiktok", "vid"): (1_000_000, "1-3 ngày", 15)})
             for ago in range(13, 0, -1):  # hai tuần trước
                 for _ in range(pick.randint(0, 3)):

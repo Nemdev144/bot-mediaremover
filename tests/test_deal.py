@@ -127,7 +127,8 @@ def test_not_closed(tmp_path):
         # Huỷ trước khi admin làm gì thì không làm phiền; admin đã nhắn thì có báo.
         await w.say(KH, GROUP + "3")
         await w.tap(KH, "d:1004")
-        assert w.seen(ADMIN) == ""
+        mine = [name for name, d in w.tg.calls if int(d.get("chat_id", 0) or 0) == ADMIN]
+        assert mine == ["editMessageText"] and "Đã huỷ" in w.seen(ADMIN)  # thẻ cũ đổi theo, không có tin mới
         await w.say(KH, GROUP + "4")
         w.store.reply(1005, ADMIN, "chào bạn")
         await w.tap(KH, "d:1005")

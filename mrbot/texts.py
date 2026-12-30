@@ -97,8 +97,8 @@ T = {
     ),
     "other": ("🔗 Trang khác", "🔗 Other site"),
     "home": (
-        "👋 Chào <b>{name}</b>, đây là <b>MediaRemover</b>.\n\n🔗 <b>Dán link cần gỡ vào đây</b>, chúng tôi xem và gửi giá ngay trong bot. Giá cố định, đồng ý thì trả tiền, không thì thôi.\n\n🔒 Bot chỉ cần link, đừng gửi mật khẩu hay mã đăng nhập.",
-        "👋 Hi <b>{name}</b>, this is <b>MediaRemover</b>.\n\n🔗 <b>Paste the link you want removed</b>. We review it and send you a fixed price right here. Pay only if you agree.\n\n🔒 Only the link is needed. Never send a password or login code.",
+        "👋 Chào <b>{name}</b>, đây là <b>MediaRemover</b>.\n\n🔗 <b>Dán link cần gỡ vào đây</b>. Chúng tôi xem và báo giá cho bạn ngay trong bot.\n\n💰 Mỗi link có một mức giá cố định, bạn chỉ thanh toán khi đã đồng ý.\n\n🔒 Bot chỉ cần link, đừng gửi mật khẩu hay mã đăng nhập.",
+        "👋 Hi <b>{name}</b>, this is <b>MediaRemover</b>.\n\n🔗 <b>Paste the link you want removed</b>. We will review it and send you a price right here.\n\n💰 Each link has one fixed price, and you only pay once you agree.\n\n🔒 Only the link is needed. Never send a password or login code.",
     ),
     "home_back": (
         "👋 Chào lại <b>{name}</b>! Bạn có <b>{n}</b> đơn đang mở.\n\n🔗 Dán link mới vào đây, hoặc bấm vào đơn để xem:",
@@ -116,8 +116,8 @@ T = {
         "❔ <b>How to get the link:{name}</b>\n\n{way}\n\nThen come back and paste it here.",
     ),
     "from_web": (
-        "👋 Chào <b>{name}</b>, đây là <b>MediaRemover</b>.\n\n🔗 <b>Dán link {platform} cần gỡ vào đây</b>, chúng tôi xem và gửi một giá cố định. Đồng ý thì trả tiền, không thì thôi.\n\n❔ <b>Cách lấy link</b>\n{way}\n\n🔒 Đừng gửi mật khẩu hay mã đăng nhập.",
-        "👋 Hi <b>{name}</b>, this is <b>MediaRemover</b>.\n\n🔗 <b>Paste the {platform} link you want removed</b>. We review it and send you a fixed price. Pay only if you agree.\n\n❔ <b>How to get the link</b>\n{way}\n\n🔒 Never send a password or login code.",
+        "👋 Chào <b>{name}</b>, đây là <b>MediaRemover</b>.\n\n🔗 <b>Dán link {platform} cần gỡ vào đây</b>. Chúng tôi xem và báo giá cho bạn ngay trong bot.\n\n💰 Mỗi link có một mức giá cố định, bạn chỉ thanh toán khi đã đồng ý.\n\n❔ <b>Cách lấy link</b>\n{way}\n\n🔒 Đừng gửi mật khẩu hay mã đăng nhập.",
+        "👋 Hi <b>{name}</b>, this is <b>MediaRemover</b>.\n\n🔗 <b>Paste the {platform} link you want removed</b>. We will review it and send you a price right here.\n\n💰 Each link has one fixed price, and you only pay once you agree.\n\n❔ <b>How to get the link</b>\n{way}\n\n🔒 Never send a password or login code.",
     ),
     "how_any": (
         "1. Mở đúng bài, video, trang hoặc tài khoản cần gỡ\n2. Trong ứng dụng: bấm Chia sẻ, rồi Sao chép liên kết\n3. Trên trình duyệt: chép địa chỉ ở thanh trên cùng",
@@ -295,20 +295,32 @@ T = {
     "user_refunded": ("Đã hoàn {paid} của đơn #{id}.", "{paid} for order #{id} has been refunded."),
     "guide": (
         "<b>Cách dùng</b>\n1. Dán link cần gỡ vào đây.\n2. Chúng tôi xem link và gửi bạn một giá cố định.\n3. Đồng ý thì trả tiền, chúng tôi làm và báo khi xong. Không đồng ý thì bấm “Không làm”.\n\n"
-        "/don đơn của tôi\n/chinhsach hoàn tiền, bảo hành, dữ liệu\n/search tìm đơn\n/profile tài khoản\n/support nhắn admin\n/ngonngu đổi ngôn ngữ\n/cancel bỏ bước đang làm",
+        "/don đơn của tôi\n/chinhsach hoàn tiền, bảo hành, dữ liệu\n/lienhe nhắn admin\n/ngonngu đổi ngôn ngữ\n\nGõ số đơn, ví dụ <code>1001</code>, để mở đơn đó.",
         "<b>How it works</b>\n1. Paste the link you want removed.\n2. We review it and send you a fixed price.\n3. If you agree, pay and we start, then tell you when it is done. If not, tap “No, thanks”.\n\n"
-        "/orders my orders\n/policy refunds, warranty, data\n/search find an order\n/profile account\n/support message the admin\n/language change language\n/cancel cancel this step",
+        "/orders my orders\n/policy refunds, warranty, data\n/contact message the admin\n/language change language\n\nType an order number, for example <code>1001</code>, to open that order.",
     ),
     "profile": (
         "👤 <b>{name}</b>\nID: <code>{id}</code>\n\n📦 Đơn đã đặt: {orders}\n⏳ Đang mở: {open}\n✅ Đã xong: {done}",
         "👤 <b>{name}</b>\nID: <code>{id}</code>\n\n📦 Orders: {orders}\n⏳ Open: {open}\n✅ Completed: {done}",
     ),
     "search_how": (
-        "🔎 Gõ số đơn hoặc link, ví dụ:\n<code>/search 1001</code>",
-        "🔎 Type an order number or link, for example:\n<code>/search 1001</code>",
+        "🔎 Gõ số đơn vào đây, ví dụ <code>1001</code>. Tìm theo link: <code>/search facebook.com</code>",
+        "🔎 Type an order number, for example <code>1001</code>. To search by link: <code>/search facebook.com</code>",
     ),
     "found": ("Tìm thấy:", "Found:"),
     "not_found": ("Không tìm thấy đơn nào.", "No matching orders."),
+    "not_yours": (
+        "🔎 Bạn không có đơn nào mang số này. Xem lại trong danh sách đơn nhé.",
+        "🔎 None of your orders has this number. Please check your order list.",
+    ),
+    "cancel_how": (
+        "✋ <b>Bạn muốn huỷ đơn?</b>\n\nBấm vào đơn bên dưới, rồi bấm “Huỷ đơn” hoặc “Không làm”. Đơn đã trả tiền thì nhắn thẳng admin.",
+        "✋ <b>Want to cancel an order?</b>\n\nTap the order below, then tap “Cancel order” or “No, thanks”. If you have already paid, message the admin.",
+    ),
+    "cancel_none": (
+        "Bạn không có đơn nào đang mở để huỷ.",
+        "You have no open orders to cancel.",
+    ),
     "support": ("\nHỗ trợ: {who}", "\nSupport: {who}"),
 }
 STATES = {
@@ -353,6 +365,10 @@ def t(lang, key, **values):
 
 
 def state(lang, key):
+    """Khách đọc thì truyền ngôn ngữ; None là chữ cho admin."""
+    if lang and key == "wait":
+        return "Chờ bạn đồng ý giá" if lang == "vi" else "Waiting for your OK"
+    lang = lang or "vi"
     return STATES[key][0 if lang == "vi" else 1]
 
 

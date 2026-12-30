@@ -16,21 +16,17 @@ from .texts import t
 USER_MENU = [
     ("start", "Gửi link cần gỡ"),
     ("don", "Đơn của tôi"),
+    ("huongdan", "Cách dùng"),
     ("chinhsach", "Hoàn tiền, bảo hành, dữ liệu"),
-    ("search", "Tìm đơn"),
-    ("profile", "Thông tin tài khoản"),
-    ("help", "Hướng dẫn"),
-    ("support", "Nhắn admin"),
+    ("lienhe", "Nhắn admin"),
     ("ngonngu", "Ngôn ngữ / Language"),
 ]
 USER_MENU_EN = [
     ("start", "Send a link to remove"),
     ("orders", "My orders"),
+    ("guide", "How it works"),
     ("policy", "Refunds, warranty, data"),
-    ("search", "Find an order"),
-    ("profile", "My account"),
-    ("help", "How it works"),
-    ("support", "Message the admin"),
+    ("contact", "Message the admin"),
     ("language", "Language / Ngôn ngữ"),
 ]
 ADMIN_MENU = [
@@ -38,13 +34,14 @@ ADMIN_MENU = [
     ("viec", "Admin: đang làm"),
     ("gia", "Admin: giá gợi ý"),
     ("stats", "Admin: thống kê"),
+    ("search", "Admin: tìm đơn"),
     ("admin", "Admin: bảng quản trị"),
     ("login", "Admin: đăng nhập web admin"),
 ]
 ADMIN_HELP = """<b>Lệnh admin</b>
 /admin bảng quản trị
 /baogia đơn chờ báo giá, chờ khách trả lời
-/viec đơn đang làm
+/viec đơn đang làm, chờ xác nhận tiền, cần hoàn tiền
 /gia giá gợi ý khi báo giá
 /stats thống kê đơn và tiền
 /login đăng nhập web admin
@@ -54,7 +51,7 @@ ADMIN_HELP = """<b>Lệnh admin</b>
 /admin_unblock ID: bỏ chặn
 /admin_broadcast nội dung: gửi thông báo cho mọi khách
 /admin_ping kiểm tra bot
-Gõ <code>#1001</code> để mở đơn 1001. Trả lời thẳng vào thẻ đơn là nhắn cho khách của đơn đó."""
+Gõ <code>1001</code> hoặc <code>#1001</code> để mở đơn 1001. Trả lời thẳng vào thẻ đơn là nhắn cho khách của đơn đó."""
 
 
 PERIODS = {"today": "Hôm nay", "week": "7 ngày", "month": "Tháng này", "all": "Tất cả"}
@@ -86,11 +83,11 @@ def argument(update):
 class Commands:
     def add_commands(self, app, private, admin):
         for names, action in (
-            (["help", "huongdan"], self.cmd_guide),
+            (["help", "huongdan", "guide"], self.cmd_guide),
             ("menu", self.cmd_start),
             ("profile", self.cmd_profile),
             ("search", self.cmd_search),
-            (["support", "lienhe", "paysupport", "feedback"], self.cmd_support),
+            (["support", "lienhe", "contact", "paysupport", "feedback"], self.cmd_support),
             (["chinhsach", "policy", "terms"], self.cmd_policy),
             (["cancel", "huy"], self.cmd_cancel),
         ):
@@ -134,7 +131,10 @@ class Commands:
         await self.show(
             update,
             t(lang, "found" if orders else "not_found"),
-            [[InlineKeyboardButton(self.line(o, lang), callback_data=("A:v:" if admin else "o:") + str(o.id))] for o in orders]
+            [
+                [InlineKeyboardButton(self.line(o, None if admin else lang), callback_data=("A:v:" if admin else "o:") + str(o.id))]
+                for o in orders
+            ]
             + ([] if orders else self.home_row(lang)),
         )
 
@@ -151,8 +151,18 @@ class Commands:
         await self.show(update, t(lang, "policy"), [[InlineKeyboardButton(t(lang, "wipe_btn"), callback_data="w")], *last])
 
     async def cmd_cancel(self, update, ctx):
+        """Admin: bỏ bước đang gõ. Khách gõ /huy thường là muốn huỷ đơn, nên chỉ luôn chỗ huỷ."""
         ctx.user_data.clear()
-        await self.home(update, ctx, self.lang(update))
+        lang = self.lang(update)
+        if self.is_admin(update):
+            return await self.home(update, ctx, lang)
+        orders = self.store.open_of(update.effective_user.id)
+        await self.show(
+            update,
+            t(lang, "cancel_how" if orders else "cancel_none"),
+            [[InlineKeyboardButton(self.line(o, lang), callback_data=f"o:{o.id}")] for o in orders[:8]]
+            + [[*self.contact(lang), *self.home_row(lang)[0]]],
+        )
 
     # ----- admin
 
@@ -203,6 +213,7 @@ class Commands:
         if user["id"] in self.cfg.admins:
             return await self.show(update, "Không chặn được admin.")
         self.store.block(user["id"], block)
+        self.store.wrote(update.effective_user.id, f"{'chặn' if block else 'bỏ chặn'} khách {user['id']}")
         await self.show(update, f"{'🚫 Đã chặn' if block else '✅ Đã bỏ chặn'} {escape(user['name'] or str(user['id']))}.")
 
     async def cmd_broadcast(self, update, ctx):
@@ -224,6 +235,7 @@ class Commands:
         if said != "yes" or not text:
             return await self.show(update, "Không gửi." if said != "yes" else "Nội dung này đã gửi hoặc đã cũ. Gõ lại lệnh nếu cần.")
         count = self.store.broadcast(text)
+        self.store.wrote(update.effective_user.id, f"gửi thông báo cho {count} khách: {text[:80]}")
         self.wake.set()
         await self.show(update, f"Đang gửi cho {count} khách.")
 

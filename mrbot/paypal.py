@@ -11,14 +11,14 @@ import hmac
 import json
 import logging
 import time
-from decimal import ROUND_UP, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 from html import escape
 from urllib.parse import urlsplit
 
 import httpx
 from telegram import InlineKeyboardButton
 
-from .catalog import money
+from .catalog import dollars
 from .payments import PREFIX, pay_code, usdt_amount
 from .store import UNPAID
 from .texts import t
@@ -66,9 +66,9 @@ async def checkout(cfg, client, oid, amount, back):
     return data["checkout_url"], str(data["amount_usd"]), data.get("mode") == "live"
 
 
-async def usdt_intent(cfg, client, oid, left):
+async def usdt_intent(cfg, client, oid, left, rate=0):
     """(số USDT riêng của đơn, tiền đã tới ví chưa). Mã có cả số tiền, nên giá đổi thì được cấp số mới."""
-    want = (Decimal(left) / Decimal(cfg.usdt_rate)).quantize(Decimal("0.01"), ROUND_UP)
+    want = dollars(left, rate or cfg.usdt_rate)
     body = {"code": f"{oid}-{left}", "usdt": str(want), "network": cfg.usdt_network, "expires_in": 24 * 3600}
     data = await ask(cfg, client, USDT_PATH, body)
     try:
@@ -86,13 +86,13 @@ class PaypalMixin:
         """(số USDT khách phải gửi, tiền đã tới ví chưa)."""
         if not self.cfg.usdt_shared:
             return self.usdt_text(order), False
-        amount, arrived = await usdt_intent(self.cfg, self.web, order.id, order.left)
+        amount, arrived = await usdt_intent(self.cfg, self.web, order.id, order.left, order.rate)
         self.store.set_usdt(order.id, order.left, amount)
         return amount, arrived
 
     def usdt_text(self, order):
         """Số USDT đã báo cho khách."""
-        return self.store.usdt_of(order.id, order.left) or str(usdt_amount(order.left, self.cfg.usdt_rate, order.id))
+        return self.store.usdt_of(order.id, order.left) or str(usdt_amount(order.left, order.rate or self.cfg.usdt_rate, order.id))
 
     def paypal_ok(self, order):
         """Đơn này có trả bằng PayPal được không. Lúc chạy thử thì chỉ đơn của admin."""
@@ -113,9 +113,9 @@ class PaypalMixin:
         now = self.store.order(order.id)
         if now.state not in UNPAID or now.claimed or now.left != order.left:  # đơn vừa đổi trong lúc chờ
             return await self.pay(update, now, lang)
-        text = t(lang, "pay_head", id=order.id, name=self.name(order, lang), left=money(order.left))
+        text = t(lang, "pay_head", id=order.id, name=self.name(order, lang), left=self.cash(order, order.left, lang))
         if order.paid:
-            text += t(lang, "paid_part", paid=money(order.paid), price=money(order.amount))
+            text += t(lang, "paid_part", paid=self.cash(order, order.paid, lang), price=self.cash(order, order.amount, lang))
         text += t(lang, "paypal", usd=escape(usd)) + ("" if real else "\n\n🧪 PayPal đang ở chế độ thử, không có tiền thật.")
         back = InlineKeyboardButton(t(lang, "other_way_btn"), callback_data=f"o:{order.id}")
         await self.show(

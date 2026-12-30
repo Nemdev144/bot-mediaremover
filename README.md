@@ -23,6 +23,7 @@
 - Được nhắc khi khách chờ báo giá quá 15 phút, cả ngày lẫn đêm.
 - Khách trả đủ tiền thì admin bấm xác nhận, đơn mới chuyển sang đang làm. Quá 30 phút chưa xác nhận thì bot nhắc.
 - Gửi tin cho khách bằng nút hoặc trả lời thẳng vào thẻ đơn.
+- Khách dùng tiếng Anh xem giá bằng USD theo `USDT_RATE` lúc báo giá, khách Việt xem bằng đồng; admin gõ `200$` hay `5tr2` đều được, sổ sách luôn là đồng.
 - Thống kê theo hôm nay, 7 ngày, tháng này hoặc tất cả: link nhận, đã chốt, hoàn thành, không làm được, tiền vào và đã hoàn.
 - Hoàn tiền: khách nhắn thẳng admin bằng nút có sẵn số đơn, bot không hỏi và không lưu số tài khoản. Đơn trả bằng sao thì bot trả sao thẳng về tài khoản khách.
 - Tiền vào không rõ của ai thì gắn được vào đúng đơn; khách trả dư thì có nhắc trả lại.
@@ -34,16 +35,16 @@
 |---|---|---|---|---|
 | `/start`, `/menu` | gửi link cần gỡ | | `/admin` | bảng quản trị |
 | `/don`, `/orders` | đơn của tôi | | `/viec` | đơn đang làm |
-| `/search` | tìm đơn | | `/gia` | giá gợi ý |
-| `/profile` | tài khoản | | `/stats` | thống kê |
-| `/help` | hướng dẫn | | `/admin_user` | xem một khách |
-| `/support` | liên hệ hỗ trợ | | `/admin_block`, `/admin_unblock` | chặn, bỏ chặn |
+| `/huongdan`, `/guide`, `/help` | cách dùng | | `/gia` | giá gợi ý |
+| `/lienhe`, `/contact`, `/support` | nhắn admin | | `/stats` | thống kê |
+| `/search` | tìm đơn theo số hoặc link | | `/admin_user` | xem một khách |
+| `/profile` | tài khoản | | `/admin_block`, `/admin_unblock` | chặn, bỏ chặn |
 | `/feedback` | gửi góp ý | | `/admin_broadcast` | gửi thông báo |
 | `/ngonngu`, `/language` | đổi ngôn ngữ | | `/admin_ping` | kiểm tra bot |
-| `/cancel` | bỏ bước đang làm | | `/baogia` | đơn chờ báo giá, chờ khách đồng ý |
+| `/huy`, `/cancel` | chỉ cách huỷ đơn; với admin là bỏ bước đang gõ | | `/baogia` | đơn chờ báo giá, chờ khách đồng ý |
 | `/chinhsach`, `/policy` | hoàn tiền, bảo hành, dữ liệu | | | |
 
-Admin gõ `#1001` để mở nhanh đơn 1001.
+Gõ `1001` hoặc `#1001` để mở nhanh đơn 1001. Khách chỉ mở được đơn của mình.
 
 ## Cài đặt
 

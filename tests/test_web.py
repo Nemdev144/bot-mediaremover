@@ -278,12 +278,17 @@ def test_overview_agrees_with_the_bot(tmp_path):
     async def story(w, call):
         await one_of_each(w)
         want = w.store.report(0)
-        for name in ("today", "7", "30", "90", "365"):
+        for name in ("today", "7", "30", "90", "365", "month", "all"):
             out = (await call("GET", "/overview?period=" + name))[1]
             assert out["period"] == name and {k: out["now"][k] for k in out["now"]} == {k: want[k] for k in out["now"]}, name
             assert all(sum(d[k] for d in out["series"]) == want[k] for k in ("links", "closed", "done", "money")), name
             assert not any(out["before"].values())
-            assert len(out["series"]) == {"today": 24, "7": 7, "30": 30, "90": 13, "365": 12}[name]
+            assert (
+                len(out["series"])
+                == {"today": 24, "7": 7, "30": 30, "90": 13, "365": 12, "month": time.gmtime(time.time() + 7 * 3600).tm_mday, "all": 1}[
+                    name
+                ]
+            )
         assert out["stages"]["wait"]["n"] == 3 and out["stages"]["wait"]["claimed"] == 1 and out["stages"]["refund"]["money"] == 5_000_000
         with w.store.tx() as db:  # chuyển hết về 8 ngày trước
             for table, col in (("orders", "created"), ("events", "at"), ("payments", "at"), ("returns", "at")):
@@ -305,5 +310,8 @@ def test_chart_edges():
         assert edges == sorted(edges) and edges[0] <= now
         if name != "today":
             assert edges[-1] <= now
+    edges, back = span("month", now)
+    assert len(edges) == 1 and edges[0] == timegm((2027, 1, 31, 17, 0, 0)) and back == 31 * 86400  # mùng 1/2, so với tháng 1
+    assert len(span("all", now, timegm((2026, 11, 30, 18, 0, 0)))[0]) == 3 and len(span("all", now)[0]) == 1
     months = [time.strftime("%d/%m/%Y %H", time.gmtime(e + 7 * 3600)) for e in span("365", now)[0]]
     assert months[0] == "01/03/2026 00" and months[-1] == "01/02/2027 00"

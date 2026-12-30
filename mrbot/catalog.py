@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from decimal import ROUND_UP, Decimal
 
 # mã nền tảng: (tên, [(mã dạng, tiếng Việt, tiếng Anh)])
 PLATFORMS = {
@@ -95,13 +96,34 @@ def money(amount):
     return f"{int(amount):,}".replace(",", ".") + "đ"
 
 
+def dollars(amount, rate):
+    """Số đô của một số tiền đồng, làm tròn lên từng cent: đúng cách PayPal và USDT đang tính."""
+    return (Decimal(int(amount)) / Decimal(rate)).quantize(Decimal("0.01"), ROUND_UP)
+
+
+def usd(amount, rate):
+    """5200000 -> '$200', 5000000 -> '$192.31'. Chưa đặt tỷ giá thì viết '5,000,000 VND'."""
+    if not rate:
+        return f"{int(amount):,} VND"
+    return f"${dollars(amount, rate):,.2f}".removesuffix(".00")
+
+
 def plain(text):
     text = unicodedata.normalize("NFD", str(text).lower().replace("đ", "d"))
     return re.sub(r"[^a-z0-9]+", " ", "".join(c for c in text if not unicodedata.combining(c))).strip()
 
 
-def parse_money(text):
-    """'500k', '1tr5', '1,5 triệu', '1.500.000đ' -> số đồng; None nếu không hiểu."""
+DOLLARS = r"\$\s*\d(?:[\d,]*\d)?(?:\.\d{1,2})?|\d(?:[\d,]*\d)?(?:\.\d{1,2})?\s*(?:\$|usdt|usd)"
+
+
+def parse_money(text, rate=0):
+    """'500k', '1tr5', '1,5 triệu', '1.500.000đ', và '200$', '$1,200' khi có tỷ giá -> số đồng; None nếu không hiểu."""
+    if re.fullmatch(DOLLARS, str(text).strip().lower()):
+        number = re.sub(r"[^\d.,]", "", str(text))
+        if not rate or not re.fullmatch(r"(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?", number) or len(number) > 12:
+            return None
+        value = int(Decimal(number.replace(",", "")) * rate)
+        return value if 10_000 <= value <= MAX_PRICE else None
     s = re.sub(r"\s+|(vnd|vnđ|đồng|đ)$", "", str(text).strip().lower())
     s = re.sub(r"(vnd|vnđ|đồng|đ)$", "", s)
     if m := re.fullmatch(r"(\d+)(?:tr|triệu|trieu|m)(\d{1,3})", s):  # 1tr5 = 1.500.000; 1tr250 = 1.250.000
@@ -136,14 +158,14 @@ def parse_warranty(text):
     return int(days[1])
 
 
-def parse_price(text):
+def parse_price(text, rate=0):
     """'5tr, 2-14 ngày, BH 30 ngày' -> (5000000, '2-14 ngày', 30); 'bỏ' -> (None, '', 0); không hiểu -> ValueError."""
     text = str(text).strip()
     if plain(text) in OFF_WORDS:
         return None, "", 0
     # Dấu phẩy có khoảng trắng phía sau mới tách phần; '1,5tr' vẫn là một số.
     first, *rest = re.split(r"\s*[,;|]\s+|\s*[;|]\s*", text)
-    amount = parse_money(first)
+    amount = parse_money(first, rate)
     if amount is None:
         raise ValueError(text)
     days, words = 0, []
@@ -177,7 +199,7 @@ _TYPE_WORDS = {
 }
 
 
-def parse_table(text):
+def parse_table(text, rate=0):
     """Bảng giá dán cả khối (dòng tên nền tảng, rồi '- Dạng: giá'). Trả về (giá đọc được, dòng không hiểu)."""
     found, wrong, platform = {}, [], None
     for raw in str(text).splitlines():
@@ -199,7 +221,12 @@ def parse_table(text):
         try:
             if key is None:
                 raise ValueError(line)
-            found[platform, key] = parse_price(value)
+            found[platform, key] = parse_price(value, rate)
         except ValueError:
             wrong.append(f"{PLATFORMS[platform][0]}: {line}")
     return found, wrong
+
+
+def price_note(platform, key, price):
+    """Dòng nhật ký khi sửa giá gợi ý, bot và web viết giống nhau."""
+    return f"giá gợi ý {platform_name(platform)} · {type_name(platform, key)}: {money(price[0]) if price[0] else 'bỏ'}"

@@ -410,7 +410,7 @@ def test_customer_commands(tmp_path):
         assert "o:1001" in await w.say(KH, "/search 1001")
         assert "Không tìm thấy" in await w.say(KH2, "/search 1001")
         assert "Không tìm thấy" in await w.say(KH, "/search U<11")  # khách không tìm được theo khách khác
-        for text in ("/support", "/feedback"):
+        for text in ("/lienhe", "/contact", "/support", "/feedback"):
             assert "nhắn thẳng admin" in await w.say(KH, text)
 
     run(tmp_path, story)

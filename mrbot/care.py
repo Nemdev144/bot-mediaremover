@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 
 from telegram import InlineKeyboardButton
 
-from .catalog import money
 from .deal import MAX_WORDS, PRICE
 from .links import find_links
 from .store import DONE, REFUND, WAIT
@@ -65,7 +64,7 @@ class Care:
             found = []
         for n, e in enumerate(found, 1):
             if e["kind"] == "quote":
-                lines.append(f"💰 Bạn báo giá {money(int(e['text']))}")
+                lines.append(f"💰 Bạn báo giá {self.both(order, int(e['text']))}")
                 continue
             mine, last = e["kind"] == "reply", n == len(found)
             words = escape(short(e["text"], MAX_WORDS if last else 200))
@@ -179,7 +178,7 @@ class Care:
             user = self.store.user(order.user_id)
             head = f"👤 {escape(short(user['name'] or 'Khách', 60))} · {self.name(order)}\n\n"
             if kind == "admin_late":
-                text = f"⏰ <b>Đơn #{i}: khách chờ hoàn tiền đã hơn {LATE_REFUND // 3600} giờ</b>\n{head}Cần hoàn <b>{money(order.owed)}</b>. Trả rồi thì mở đơn, bấm “Đã hoàn tiền”."
+                text = f"⏰ <b>Đơn #{i}: khách chờ hoàn tiền đã hơn {LATE_REFUND // 3600} giờ</b>\n{head}Cần hoàn <b>{self.both(order, order.owed)}</b>. Trả rồi thì mở đơn, bấm “Đã hoàn tiền”."
             elif kind == "admin_again":
                 text = f"⚠️ <b>Đơn #{i}: khách báo nội dung vẫn còn hoặc hiện lại</b>\n{head}{warranty_until('vi', order).lstrip()}\n🔗 {escape(short(order.link, 1000))}"
             else:
@@ -195,7 +194,7 @@ class Care:
                 None
                 if order.state != REFUND
                 else (
-                    t(lang, kind, id=i, paid=money(order.owed), payout=self.payout(order, lang)),
+                    t(lang, kind, id=i, paid=self.cash(order, order.owed, lang), payout=self.payout(order, lang)),
                     [self.refund_button(order, lang), [view]],
                 )
             )

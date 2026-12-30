@@ -158,7 +158,7 @@ def payments(w, oid):
 def test_only_listed_admins_are_admins(tmp_path):
     from types import SimpleNamespace as N
 
-    bot = Bot(N(admins=(ADMIN,), token="1:x"), Store(tmp_path / "a.db"))
+    bot = Bot(N(admins=(ADMIN,), token="1:x", usdt_rate=0), Store(tmp_path / "a.db"))
     for uid, ok in ((ADMIN, True), (KH, False), (0, False), (-ADMIN, False), (str(ADMIN), False)):
         assert bot.is_admin(N(effective_user=N(id=uid))) is ok
 

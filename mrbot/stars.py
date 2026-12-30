@@ -9,7 +9,6 @@ import re
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice
 from telegram.error import BadRequest, TelegramError
 
-from .catalog import money
 from .texts import t
 
 log = logging.getLogger(__name__)
@@ -43,7 +42,7 @@ class Stars:
             await self.app.bot.send_invoice(
                 update.effective_chat.id,
                 title=t(lang, "stars_title", id=order.id),
-                description=t(lang, "stars_what", name=self.name(order, lang), price=money(order.left))[:255],
+                description=t(lang, "stars_what", name=self.name(order, lang), price=self.cash(order, order.left, lang))[:255],
                 payload=f"mr:{order.id}:{order.left}",
                 currency=CURRENCY,
                 prices=[LabeledPrice(t(lang, "stars_title", id=order.id), stars)],

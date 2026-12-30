@@ -170,3 +170,47 @@ def test_unconfirmed_money_is_reminded(tmp_path):
         assert w.seen(ADMIN).count("đang chờ</b>") == 1 and "A:v:1001" in w.seen(ADMIN)
 
     run(tmp_path, story)
+
+
+def test_english_customer_reads_only_english(tmp_path):
+    async def story(w):
+        await w.tap(KH, "l:en")
+        menus = [d for name, d in w.tg.calls if name == "setMyCommands"]
+        assert len(menus) == 1 and "'orders'" in str(menus[0]["commands"]) and str(KH) in str(menus[0]["scope"])
+        out = await w.deal(KH, GROUP, eta="2-14 ngày làm việc", days=30)
+        assert "Order #1001: 5,000,000 VND" in out and "2-14 working days" in out and "30 days" in out and "đ" not in out
+        assert "Amount: <b>5,000,000 VND" in await w.tap(KH, "m:1001:bank")
+        w.tg.calls.clear()
+        w.store.money_in("t", 1001, 2_000_000)
+        await w.bot.flush()
+        assert "Received 2,000,000 VND" in w.seen(KH) and "3,000,000 VND" in w.seen(KH) and "2.000.000đ" in w.seen(ADMIN)
+        await w.tap(KH, "l:vi")
+        assert "'don'" in str([d for name, d in w.tg.calls if name == "setMyCommands"])
+        assert "giá" in (await w.tap(KH, "o:1001")).lower() and "5.000.000đ" in w.seen(KH)
+        await w.tap(ADMIN, "l:en")
+        assert not [1 for name, _ in w.tg.calls if name == "setMyCommands"]  # admin giữ lệnh quản trị
+        await w.tap(ADMIN, "l:vi")
+
+    run(tmp_path, story)
+
+
+def test_order_number_and_cancel_are_easy(tmp_path):
+    async def story(w):
+        assert "https://t.me/hotro" in await w.say(KH, "/start")  # nhắn admin ngay từ màn hình đầu
+        assert "không có đơn nào đang mở" in await w.say(KH, "/huy")
+        await w.deal(KH, GROUP)
+        for text in ("1001", "#1001", "đơn 1001", "Order #1001"):
+            assert "Đơn #1001" in await w.say(KH, text), text
+            out = await w.say(KH2, text)
+            assert "không có đơn nào mang số này" in out and "facebook.com" not in out, text
+        assert "không có đơn nào mang số này" in await w.say(KH, "9999")
+        assert "Gõ số đơn" in await w.say(KH, "/search")
+        out = await w.say(KH, "/huy")
+        assert "muốn huỷ đơn" in out and "o:1001" in out and w.store.order(1001).state == "wait"  # chỉ hướng dẫn, chưa huỷ gì
+        assert "Chờ bạn đồng ý giá" in await w.say(KH, "/don") and "chờ khách" not in w.seen(KH)
+        assert "Đã có giá, chờ khách" in await w.say(ADMIN, "1001")
+        assert "Đã có giá, chờ khách" in await w.say(ADMIN, "/search 1001")
+        await w.tap(KH, "l:en")
+        assert "Waiting for your OK" in await w.say(KH, "/orders")
+
+    run(tmp_path, story, support="@hotro")

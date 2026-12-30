@@ -111,7 +111,11 @@ def test_part_payment_is_seen_by_the_admin(tmp_path):
         w.store.money_in("a", 1001, 2_000_000)
         await w.bot.flush()
         assert "Mới nhận 2.000.000đ, còn thiếu 3.000.000đ" in w.seen(ADMIN)
-        assert "A:v:1001" in await w.say(ADMIN, "/viec") and w.store.stats()["todo"] == 1
+        assert (
+            "A:list:check:0" in await w.say(ADMIN, "/viec")
+            and "A:v:1001" in await w.tap(ADMIN, "A:list:check:0")
+            and w.store.stats()["todo"] == 1
+        )
 
     run(tmp_path, story)
 

@@ -10,7 +10,7 @@ from html import escape
 
 from telegram import InlineKeyboardButton
 
-from .catalog import FOREVER, PLATFORMS, money, parse_price, plain, type_name
+from .catalog import DOLLARS, FOREVER, PLATFORMS, money, parse_price, plain, type_name
 from .links import Found, find_links, recognise
 from .opener import identify
 from .stars import star_price, star_text
@@ -35,13 +35,14 @@ def offer_line(amount, time_, days):
     return " · ".join(filter(None, (money(amount), time_, cover)))
 
 
-def parse_quote(text, before=(0, "", 0)):
+def parse_quote(text, before=(0, "", 0), rate=0):
     """'7tr, 3-10 ngày, BH 30 ngày' -> (7000000, '3-10 ngày', 30). Phần không gõ thì lấy theo `before`; 'không BH' là bỏ bảo hành."""
     # '7tr 3-10 ngày' và '7tr,3 ngày' cũng tách được; '7tr 30' thì không đoán, để admin gõ lại.
     text = re.sub(r"^(\d[\d.,]*\s*(?:triệu|trieu|tr|k|m)\d{0,3})[\s,]+(?=\d)", r"\1, ", text.strip(), flags=re.I)
+    text = re.sub(rf"^({DOLLARS})[\s,]+(?=\d)", r"\1, ", text, flags=re.I)  # '200$ 3-10 ngày'
     parts = re.split(r"\s*[,;|]\s+|\s*[;|]\s*", text)
     none = [p for p in parts if plain(p) in ("khong bh", "khong bao hanh", "bh 0")]
-    amount, time_, days = parse_price(", ".join(p for p in parts if p not in none))
+    amount, time_, days = parse_price(", ".join(p for p in parts if p not in none), rate)
     if amount is None or (time_ and not re.search(r"[^\W\d_]", time_)):
         raise ValueError(text)
     given = none or any(re.match(r"(bh|bao hanh)(?=\s|\d|$)", plain(p)) for p in parts)
@@ -125,7 +126,7 @@ class Deal:
 
     async def ask_drop(self, update, order, lang):
         """Đơn đã có giá thì hỏi lại trước khi huỷ, để bấm nhầm không mất giá."""
-        words = t(lang, "sure_drop", id=order.id, price=money(order.amount))
+        words = t(lang, "sure_drop", id=order.id, price=self.cash(order, order.amount, lang))
         yes = key(t(lang, "yes_drop"), f"dy:{order.id}:{order.v}")
         await self.show(update, words, [[yes, key(t(lang, "back"), f"o:{order.id}")]])
 
@@ -150,14 +151,15 @@ class Deal:
     def offer(self, order, lang, title="offer", without=""):
         """(chữ, nút) của giá đã báo: đồng ý thì chọn cách trả, không thì bấm Không làm."""
         i = order.id
-        text = t(lang, title, id=i, price=money(order.amount), link=self.short_link(order))
+        text = t(lang, title, id=i, price=self.cash(order, order.amount, lang), link=self.short_link(order))
         terms = [t(lang, "takes", eta=escape(eta(lang, order.eta)))] if order.eta else []
         terms += [warranty(lang, order.days).strip()] if order.days else []
         text += ("\n" + " · ".join(terms) if terms else "") + t(lang, "promise")
         if order.paid:
-            text += "\n" + t(lang, "paid_part", paid=money(order.paid), price=money(order.amount)) + t(lang, "left", left=money(order.left))
+            text += "\n" + t(lang, "paid_part", paid=self.cash(order, order.paid, lang), price=self.cash(order, order.amount, lang))
+            text += t(lang, "left", left=self.cash(order, order.left, lang))
         stars = star_text(star_price(order.left, self.cfg.stars_rate), lang) if self.cfg.stars_rate else ""
-        ways = [key(t(lang, w + "_btn", n=stars), f"m:{i}:{w}") for w in self.ways(order) if w != without]
+        ways = [key(t(lang, w + "_btn", n=stars), f"m:{i}:{w}") for w in self.ways(order, lang) if w != without]
         buttons = [ways[n : n + 2] for n in range(0, len(ways), 2)]  # hai nút một hàng để chữ không bị cắt
         if self.cfg.test:
             text = TEST_LINE + text
@@ -176,6 +178,8 @@ class Deal:
         ctx.user_data["typing"] = {"do": PRICE, "id": order.id, "v": order.v}
         before = f"\nPhần không gõ sẽ giữ như cũ: {escape(offer_line(*self.last_offer(order)))}" if any(self.last_offer(order)) else ""
         found = self.suggestions(order) if not order.amount else []
+        dollar = "\nHoặc giá đô: <code>200$, 3-10 ngày, BH 30 ngày</code>" if self.cfg.usdt_rate else ""
+        dollar += "\n🌐 Khách này xem giá bằng USD." if self.foreign(order) else ""
         ready = [
             [
                 key(
@@ -187,7 +191,7 @@ class Deal:
         ]
         await self.show_new(
             update,
-            f"💰 <b>Báo giá đơn #{order.id}</b>\nGõ giá, thời gian và bảo hành, ví dụ:\n<code>7tr, 3-10 ngày, BH 30 ngày</code>{before}\n\n"
+            f"💰 <b>Báo giá đơn #{order.id}</b>\nGõ giá, thời gian và bảo hành, ví dụ:\n<code>7tr, 3-10 ngày, BH 30 ngày</code>{dollar}{before}\n\n"
             "Không bảo hành thì gõ <code>không BH</code>. Gõ /cancel để bỏ.",
             [*ready, [key("‹ Quay lại", f"A:v:{order.id}")]],
         )
@@ -201,7 +205,7 @@ class Deal:
     async def price_text(self, update, ctx, task, text):
         order = self.store.order(task["id"])
         try:
-            offer = parse_quote(text, self.last_offer(order))
+            offer = parse_quote(text, self.last_offer(order), self.cfg.usdt_rate)
         except ValueError:
             ctx.user_data["typing"] = task
             return await self.show(
@@ -216,9 +220,10 @@ class Deal:
         self.wake.set()
         if not done:
             return await self.admin_order(update, order.id, "⚠️ Đơn vừa thay đổi, giá chưa gửi")
+        await self.refresh_cards(order.id)
         await self.show(
             update,
-            f"✅ Đã gửi giá đơn #{order.id}: <b>{escape(offer_line(*offer))}</b>\nKhách trả tiền hoặc không làm là bot báo bạn.",
+            f"✅ Đã gửi giá đơn #{order.id}: <b>{escape(offer_line(*offer))}</b>{self.shown(done)}\nKhách trả tiền hoặc không làm là bot báo bạn.",
             [[key("🧾 Mở đơn", f"A:v:{order.id}"), key("📨 Chờ chốt", "A:list:quote:0")]],
         )
 
